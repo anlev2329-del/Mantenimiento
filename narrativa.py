@@ -92,20 +92,40 @@ def resumen_ejecutivo(nombre: str, horizonte: int, inicio: pd.Timestamp, fin: pd
     return tono, etiqueta, "\n\n".join(lineas)
 
 
-def lectura_abanico(meses: pd.DatetimeIndex, matriz: np.ndarray, lo: int, hi: int, conf: int, unidad: str,
-                    explicar: bool = True) -> str:
-    p50 = np.percentile(matriz, 50, axis=0)
-    bajo, alto = np.percentile(matriz, lo, axis=0), np.percentile(matriz, hi, axis=0)
-    i = int(np.argmax(alto))
-    d = 0
-    dato = (f"lo más probable son unas **{num(np.median(p50), d)} {unidad} por mes**, y {conf // 10} de cada 10 meses "
-            f"estarán entre **{num(np.median(bajo), d)} y {num(np.median(alto), d)}**. El mes con el escenario alto más "
-            f"exigente es **{mes(meses[i])}** (hasta {num(alto[i], d)} {unidad}).")
-    if not explicar:
-        return dato[0].upper() + dato[1:]
-    return ("Las **barras grises** son lo que pasó realmente cada mes. A la derecha de la línea punteada empieza el "
-            "pronóstico: la **línea de color** es el valor más probable y la **franja sombreada** el rango probable. "
-            "En resumen, " + dato)
+def lectura_trayectorias(meses: pd.DatetimeIndex, matriz: np.ndarray, mensual: pd.DataFrame, lo: int, hi: int,
+                         conf: int, unidad: str, n_sim: int, n_lineas: int, mes_en_curso: dict | None,
+                         resumida: bool = False) -> str:
+    """Explicación del gráfico de escenarios Monte Carlo."""
+    col = "fallas" if unidad == "fallas" else "h"
+    media = matriz.mean(0)
+    reales = mensual.loc[~mensual["parcial"], col].tail(12)
+    ultimo = matriz[:, -1]
+    p_lo, p_hi = np.percentile(ultimo, [lo, hi])
+    total = matriz.sum(1)
+    t_lo, t_hi = np.percentile(total, [lo, hi])
+    sufijo = " h" if unidad == "h" else " fallas"
+
+    partes = []
+    if not resumida:
+        partes.append(
+            f"Cada línea es **un futuro posible**: el modelo simuló {num(n_sim)} y aquí se muestran {num(n_lineas)}, "
+            "escogidas para cubrir desde los escenarios más favorables hasta los más exigentes.")
+    partes.append(
+        f"Para planear, use la **línea punteada**: en promedio **{num(media.mean(), 1)}{sufijo} por mes**, frente a "
+        f"**{num(reales.mean(), 1)}** de promedio real en los últimos 12 meses.")
+    partes.append(
+        f"En todo el período el total quedará entre **{num(t_lo)} y {num(t_hi)}{sufijo}** con {conf} % de confianza. "
+        f"Para **{meses[-1].strftime('%m/%Y')}** (panel derecho) el intervalo es **{num(p_lo)} – {num(p_hi)}{sufijo}**: "
+        f"un solo mes varía mucho más que el total, por eso conviene planear por trimestre o por año.")
+    if mes_en_curso and not resumida:
+        partes.append(
+            f"El primer punto ({mes(mes_en_curso['mes'])}) ya incluye las **{num(mes_en_curso['fallas'])} fallas "
+            f"registradas hasta el {mes_en_curso['corte']:%d/%m}**; solo se simula el resto del mes.")
+    if not resumida and media.std() / max(media.mean(), 1e-9) < 0.05:
+        partes.append(
+            "La media es casi plana porque el modelo no supone temporadas: las subidas y bajadas de cada línea son "
+            "variación aleatoria, igual que ocurre en la realidad de un mes a otro.")
+    return " ".join(partes)
 
 
 def lectura_escenarios(fallas_mes: np.ndarray, meta_mes: int, horas_tot: np.ndarray, presupuesto: float,

@@ -27,23 +27,97 @@ st.set_page_config(
 )
 
 ARCHIVO_DEFECTO = Path(__file__).parent / "Datos_Pronostico_Fallas.xlsx"
-AZUL, AMBAR, ROJO, VERDE, GRIS, VIOLETA = "#1f6feb", "#d29922", "#da3633", "#2ea043", "#8b949e", "#8957e5"
-SECUENCIA = [AZUL, VIOLETA, "#0e9aa7", VERDE, AMBAR, ROJO, "#bf4b8a", "#6e7781"]
+NAVY, AZUL, TEAL, VIOLETA = "#0b2e4f", "#1b6ca8", "#0fa3b1", "#6a6fe0"
+AMBAR, ROJO, VERDE, GRIS = "#e9a23b", "#d1495b", "#2e9e6b", "#8796a8"
+SECUENCIA = [NAVY, TEAL, VIOLETA, AMBAR, ROJO, VERDE, "#3c9fd8", "#b45bb5"]
 COLOR_DIST = {"Weibull": AZUL, "Gamma": VERDE, "Lognormal": VIOLETA, "Exponencial": AMBAR}
 TONO_COLOR = {"success": VERDE, "warning": AMBAR, "error": ROJO, "info": AZUL}
 PLANTA = "Planta completa"
+FUENTE = "Barlow, 'Segoe UI', sans-serif"
+FUENTE_TITULO = "'Barlow Condensed', Barlow, sans-serif"
 
 st.markdown(
     """
     <style>
-    .block-container {padding-top: 1.4rem; padding-bottom: 3rem; max-width: 1400px;}
-    [data-testid="stMetricValue"] {font-variant-numeric: tabular-nums; font-size: 1.9rem;}
-    [data-testid="stMetricLabel"] p {font-size: .9rem; font-weight: 600;}
-    .estado {display:inline-block; padding:4px 14px; border-radius:999px; font-weight:700; font-size:.85rem;
-             letter-spacing:.03em; color:#fff; margin-bottom:.4rem;}
-    .contexto {color: rgba(128,128,128,1); font-size:.95rem; margin-top:-.8rem; margin-bottom:1rem;}
-    [data-testid="stSidebar"] h4 {margin-top: .6rem;}
-    button[role="tab"] p {font-size: .95rem; font-weight: 600;}
+    /* ---------- Estructura y cromo ---------- */
+    .block-container {padding-top: 1.2rem; padding-bottom: 4rem; max-width: 1440px;}
+    [data-testid="stAppDeployButton"], [data-testid="stMainMenu"], #MainMenu,
+    [data-testid="stDecoration"], [data-testid="stStatusWidget"] {display: none !important;}
+    header[data-testid="stHeader"] {background: transparent; height: 2.6rem;}
+    .stApp {background: radial-gradient(1200px 400px at 85% -10%, rgba(15,163,177,.08), transparent 60%), #f2f5f9;}
+
+    /* ---------- Hero ---------- */
+    .hero {position: relative; overflow: hidden; border-radius: 16px; padding: 26px 30px 22px;
+           background: linear-gradient(120deg, #0b2e4f 0%, #12406b 55%, #0f7f8f 100%); color: #fff;
+           box-shadow: 0 10px 30px -12px rgba(11,46,79,.55); margin-bottom: 18px;}
+    .hero:after {content: ""; position: absolute; right: -80px; top: -120px; width: 360px; height: 360px;
+                 border-radius: 50%; border: 48px solid rgba(255,255,255,.05);}
+    .hero .eyebrow {font-size: .74rem; letter-spacing: .18em; text-transform: uppercase; color: #8fe3ea; font-weight: 700;}
+    .hero .titulo {font-family: 'Barlow Condensed', sans-serif; font-size: 2.35rem; font-weight: 700; line-height: 1.1;
+                   margin: 4px 0 6px;}
+    .hero .sub {color: #c9d9e8; font-size: .98rem; max-width: 900px;}
+    .hero .chips {display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px;}
+    .chip {font-size: .8rem; padding: 4px 11px; border-radius: 999px; background: rgba(255,255,255,.10);
+           border: 1px solid rgba(255,255,255,.18); color: #e8eef5; white-space: nowrap;}
+    .chip b {color: #fff;}
+    .estado {display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 999px;
+             font-weight: 700; font-size: .78rem; letter-spacing: .06em; text-transform: uppercase; color: #fff;}
+
+    /* ---------- Tarjetas ---------- */
+    .st-key-resumen {
+        background: #fff; border-radius: 14px; border-color: #e3e9f0 !important;
+        box-shadow: 0 1px 2px rgba(11,46,79,.04), 0 6px 18px -10px rgba(11,46,79,.18);}
+    [data-testid="stPlotlyChart"] {background: #fff; border: 1px solid #e3e9f0; border-radius: 14px; padding: 8px 0 2px;
+        box-sizing: border-box; overflow: hidden;
+        box-shadow: 0 1px 2px rgba(11,46,79,.04), 0 6px 18px -10px rgba(11,46,79,.18);}
+    [data-testid="stDataFrame"] {border-radius: 12px; overflow: hidden; border: 1px solid #e3e9f0;
+        box-shadow: 0 6px 18px -12px rgba(11,46,79,.18);}
+    [data-testid="stExpander"] details {background: #fff; border-radius: 12px; border-color: #e3e9f0;}
+    [data-testid="stSidebar"] [data-testid="stExpander"] details {background: transparent; border-color: #24507a;}
+    .stMain [data-testid="stAlert"] {border-radius: 12px; border-left: 4px solid currentColor;}
+
+    /* ---------- KPI ---------- */
+    .stMain [data-testid="stMetric"] {background: #fff; border: 1px solid #e3e9f0 !important; border-top: 3px solid #0fa3b1 !important;
+        border-radius: 14px; padding: 14px 16px 10px; box-shadow: 0 6px 18px -12px rgba(11,46,79,.25);}
+    [data-testid="stMetricLabel"] p {font-size: .88rem; font-weight: 700; color: #5b6f86;}
+    [data-testid="stMetricValue"] {font-family: 'Barlow Condensed', sans-serif; font-variant-numeric: tabular-nums;
+        font-size: 2.25rem; font-weight: 700; color: #0b2e4f;}
+    [data-testid="stMetricDelta"] {font-size: .82rem; color: #5b6f86;}
+
+    /* ---------- Secciones ---------- */
+    .sec {margin: 18px 0 6px; padding-left: 12px; border-left: 4px solid #0fa3b1;}
+    .sec-t {font-family: 'Barlow Condensed', sans-serif; font-size: 1.45rem; font-weight: 700; color: #0b2e4f; line-height: 1.15;}
+    .sec-s {font-size: .9rem; color: #5b6f86; margin-top: 2px;}
+    .leyenda {display: flex; flex-wrap: wrap; gap: 14px; font-size: .84rem; color: #5b6f86; margin: 4px 0 8px;}
+    .leyenda span {display: inline-flex; align-items: center; gap: 6px;}
+    .sw {display: inline-block; width: 22px; height: 4px; border-radius: 2px;}
+
+    /* ---------- Pestañas tipo píldora ---------- */
+    .stTabs [role="tablist"] {gap: 4px; background: #fff; padding: 6px; border-radius: 14px; border: 1px solid #e3e9f0;
+        box-shadow: 0 6px 18px -12px rgba(11,46,79,.25); flex-wrap: wrap;}
+    .stTabs [role="tablist"] > :not([data-testid="stTab"]) {display: none;}
+    .stTabs [data-testid="stTab"] {height: 38px; padding: 0 10px; border-radius: 10px; background: transparent;
+        border: none !important;}
+    .stTabs [data-testid="stTab"]:hover {background: #eef3f8;}
+    .stTabs [data-testid="stTab"] p {font-size: .86rem; font-weight: 600; color: #3d5470;}
+    .stTabs [data-testid="stTab"][data-selected="true"] {background: #0b2e4f;}
+    .stTabs [data-testid="stTab"][data-selected="true"] p,
+    .stTabs [data-testid="stTab"][data-selected="true"] span {color: #fff !important;}
+    .stTabs [role="tabpanel"] {padding-top: 14px;}
+
+    /* ---------- Barra lateral ---------- */
+    .marca {display: flex; align-items: center; gap: 12px; padding: 4px 0 14px; border-bottom: 1px solid #24507a;
+            margin-bottom: 8px;}
+    .marca .logo {width: 42px; height: 42px; border-radius: 11px; display: grid; place-items: center; font-size: 1.3rem;
+                  background: linear-gradient(135deg, #0fa3b1, #6a6fe0); color: #fff; font-weight: 800;
+                  font-family: 'Barlow Condensed', sans-serif;}
+    .marca .n1 {font-family: 'Barlow Condensed', sans-serif; font-size: 1.25rem; font-weight: 700; color: #fff; line-height: 1;}
+    .marca .n2 {font-size: .75rem; color: #8fb3d1; letter-spacing: .08em; text-transform: uppercase;}
+    .paso {display: flex; align-items: center; gap: 10px; margin: 14px 0 4px; font-weight: 700; color: #fff;
+           font-size: .95rem;}
+    .paso span {width: 24px; height: 24px; border-radius: 50%; background: #0fa3b1; display: grid; place-items: center;
+                font-size: .8rem; color: #fff;}
+    .pie {font-size: .75rem; color: #8fb3d1; margin-top: 10px;}
     </style>
     """,
     unsafe_allow_html=True,
@@ -57,15 +131,28 @@ def rgba(hex_color: str, alpha: float) -> str:
 
 
 def estilo(fig: go.Figure, alto: int = 400, titulo: str | None = None) -> go.Figure:
+    """Estilo corporativo común a todos los gráficos."""
     fig.update_layout(
         height=alto,
-        title=dict(text=titulo, x=0, font=dict(size=16)) if titulo else None,
-        margin=dict(l=10, r=10, t=50 if titulo else 20, b=10),
-        legend=dict(orientation="h", yanchor="top", y=-0.14, x=0),
-        hoverlabel=dict(namelength=-1),
+        title=dict(text=f"<b>{titulo}</b>", x=0.01, xanchor="left",
+                   font=dict(size=17, family=FUENTE_TITULO, color=NAVY)) if titulo else None,
+        margin=dict(l=16, r=20, t=56 if titulo else 20, b=10),
+        font=dict(family=FUENTE, size=12.5, color="#3d5470"),
+        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+        legend=dict(orientation="h", yanchor="top", y=-0.14, x=0, font=dict(size=12), bgcolor="rgba(0,0,0,0)"),
+        hoverlabel=dict(namelength=-1, bgcolor="white", bordercolor="#cfd9e4", font=dict(family=FUENTE, color=NAVY)),
         separators=",.",
     )
+    fig.update_xaxes(gridcolor=rgba(GRIS, 0.22), griddash="dot", linecolor="#c9d3de", zeroline=False,
+                     title_font=dict(size=12, color="#5b6f86"), ticks="")
+    fig.update_yaxes(gridcolor=rgba(GRIS, 0.22), griddash="dot", linecolor="#c9d3de", zeroline=False,
+                     title_font=dict(size=12, color="#5b6f86"), ticks="")
     return fig
+
+
+def seccion(titulo: str, sub: str | None = None) -> None:
+    st.markdown(f"<div class='sec'><div class='sec-t'>{titulo}</div>"
+                + (f"<div class='sec-s'>{sub}</div>" if sub else "") + "</div>", unsafe_allow_html=True)
 
 
 def conclusion(tono: str, texto: str) -> None:
@@ -104,7 +191,8 @@ def riesgo(df: pd.DataFrame, corte: pd.Timestamp, ventana: int, desde: pd.Timest
 # ── Barra lateral (contenedores en orden de presentación) ──────────────────
 
 with st.sidebar:
-    st.markdown("## :material/precision_manufacturing: Pronóstico de fallas")
+    st.markdown("<div class='marca'><div class='logo'>MC</div><div><div class='n1'>Pronóstico de fallas</div>"
+                "<div class='n2'>Confiabilidad · Monte Carlo</div></div></div>", unsafe_allow_html=True)
     caja_alcance = st.container()
     caja_horizonte = st.container()
     caja_avanzado = st.expander("Ajustes avanzados del modelo", icon=":material/tune:")
@@ -157,7 +245,7 @@ with caja_avanzado:
     ventana = st.slider("Ventana para el riesgo por equipo (días)", 7, 90, 30)
 
 with caja_alcance:
-    st.markdown("#### 1 · ¿Qué quiere analizar?")
+    st.markdown("<div class='paso'><span>1</span>¿Qué quiere analizar?</div>", unsafe_allow_html=True)
     proceso = st.selectbox(
         "Línea o proceso", key="proceso", options=[PLANTA, *procesos], index=1,
         format_func=lambda p: p if p == PLANTA else f"{p} · {mf.NOMBRES_PROCESO.get(p, p)}")
@@ -173,7 +261,7 @@ with caja_alcance:
     unidad = base[base["equipo"].isin(equipos)] if equipos else base
 
 with caja_horizonte:
-    st.markdown("#### 2 · ¿Para cuánto tiempo?")
+    st.markdown("<div class='paso'><span>2</span>¿Para cuánto tiempo?</div>", unsafe_allow_html=True)
     horizonte = st.slider("Meses a pronosticar", key="horizonte", min_value=3, max_value=36, value=12)
 
 LO, HI = (10, 90) if confianza == 80 else (5, 95)
@@ -197,12 +285,6 @@ if equipos:
     nombre += f" ({len(equipos)} equipo{'s' if len(equipos) > 1 else ''})"
 if causas:
     nombre += f" · fallas {', '.join(c.lower() for c in causas)}"
-st.title(nombre)
-st.markdown(
-    f"<p class='contexto'>Pronóstico basado en {num(an.n_fallas)} fallas reales registradas entre "
-    f"{nv.mes(an.desde)} y {CORTE:%d/%m/%Y}, simulando {num(n_sim)} futuros posibles.</p>",
-    unsafe_allow_html=True)
-
 causa_top = unidad["causa"].value_counts(normalize=True)
 equipo_top = unidad.groupby("equipo")["duracion_h"].sum().sort_values(ascending=False)
 tono, etiqueta, texto = nv.resumen_ejecutivo(
@@ -213,10 +295,25 @@ tono, etiqueta, texto = nv.resumen_ejecutivo(
     equipo=(equipo_top.index[0], equipo_top.iloc[0]) if len(equipo_top) and not equipos else None,
 )
 
-with st.container(border=True):
-    st.markdown(f"<span class='estado' style='background:{TONO_COLOR[tono]}'>Tendencia: {etiqueta}</span>",
-                unsafe_allow_html=True)
-    st.markdown("### Resumen ejecutivo")
+chips = [
+    ("Método", mf.METODOS[metodo].split(" (")[0]),
+    ("Escenarios", num(n_sim)),
+    ("Horizonte", f"{horizonte} meses · {nv.mes(sim.meses[0])} – {nv.mes(sim.meses[-1])}"),
+    ("Historial", f"{num(an.n_fallas)} fallas desde {nv.mes(an.desde)}"),
+    ("Datos al", f"{CORTE:%d/%m/%Y}"),
+]
+st.markdown(
+    f"<div class='hero'><div class='eyebrow'>Pronóstico de fallas por simulación Monte Carlo</div>"
+    f"<div class='titulo'>{nombre}</div>"
+    f"<div class='sub'>Cuántas fallas y horas de parada esperar, qué equipos atender primero y con qué probabilidad "
+    f"se cumplen las metas, a partir de {num(n_sim)} futuros simulados con el historial real.</div>"
+    f"<div class='chips'>{''.join(f'<span class=chip>{k}: <b>{v}</b></span>' for k, v in chips)}"
+    f"<span class='estado' style='background:{TONO_COLOR[tono]}'>Tendencia: {etiqueta}</span></div></div>",
+    unsafe_allow_html=True)
+
+with st.container(border=True, key="resumen"):
+    st.markdown("<div class='sec' style='margin-top:2px'><div class='sec-t'>Resumen ejecutivo</div>"
+                "<div class='sec-s'>Lo que dice el pronóstico, en lenguaje de planta</div></div>", unsafe_allow_html=True)
     st.markdown(texto)
 
 if metodo == "renovacion" and an.ajuste and an.ajuste.aic - an.ajustes[0].aic > 10:
@@ -225,6 +322,11 @@ if metodo == "renovacion" and an.ajuste and an.ajuste.aic - an.ajustes[0].aic > 
                icon=":material/warning:")
 
 reciente = an.mensual[~an.mensual["parcial"]].tail(24)
+dias_mes = pd.Series(reciente.index.days_in_month, index=reciente.index)
+fallas_mes = reciente["fallas"].replace(0, np.nan)
+serie_mtbf = (dias_mes / fallas_mes).fillna(dias_mes).round(2).tolist()
+serie_mttr = (reciente["horas"] / fallas_mes).fillna(0).round(2).tolist()
+serie_disp = (100 * (1 - reciente["horas"] / (dias_mes * 24))).round(2).tolist()
 neutro = dict(delta_color="off", delta_arrow="off", border=True)
 k = st.columns(5)
 k[0].metric("Fallas esperadas", num(tot_f.mean()),
@@ -236,57 +338,136 @@ k[1].metric("Horas de parada", f"{num(tot_h.mean())} h",
             chart_data=reciente["horas"].round(1).tolist(), chart_type="bar",
             help=f"Tiempo total que el proceso estaría detenido por fallas en {horizonte} meses.")
 k[2].metric("Una falla cada", f"{num(an.mtbf_h / 24, 1)} días", f"MTBF = {num(an.mtbf_h, 1)} h", **neutro,
-            help="Tiempo medio entre fallas (MTBF). Más alto es mejor.")
+            chart_data=serie_mtbf, chart_type="area",
+            help="Tiempo medio entre fallas (MTBF). Más alto es mejor. El minigráfico muestra los días entre fallas de cada uno de los últimos 24 meses.")
 k[3].metric("Cada falla detiene", f"{num(an.mttr_h, 1)} h", f"MTTR · mediana {num(np.median(an.paradas), 1)} h", **neutro,
+            chart_data=serie_mttr, chart_type="area",
             help="Tiempo medio de reparación (MTTR). Más bajo es mejor. La mediana muestra el caso típico.")
 k[4].metric("Disponibilidad", pct(an.disponibilidad, 1), "Operando sin fallas", **neutro,
+            chart_data=serie_disp, chart_type="area",
             help="Porcentaje del tiempo sin paradas por falla: MTBF / (MTBF + MTTR).")
 
 
 # ── Gráficos reutilizables ─────────────────────────────────────────────────
 
-def abanico(col: str, matriz: np.ndarray, titulo: str, eje: str, color: str) -> go.Figure:
-    hist = an.mensual
-    q = np.percentile(matriz, [LO, 25, 50, 75, HI], axis=0)
-    x = sim.meses
-    fig = go.Figure()
-    completo, parcial = hist[~hist["parcial"]], hist[hist["parcial"]]
-    fig.add_bar(x=completo.index, y=completo[col], name="Real", marker_color=rgba(GRIS, 0.55),
-                hovertemplate="Real: %{y:,.1f}<extra></extra>")
-    if len(parcial):
-        fig.add_bar(x=parcial.index, y=parcial[col], name="Mes en curso (incompleto)", marker_color=rgba(GRIS, 0.25),
-                    marker_pattern_shape="/", hovertemplate="Parcial: %{y:,.1f}<extra></extra>")
-    fig.add_scatter(x=completo.index, y=completo[col].rolling(6, min_periods=3).mean(), name="Promedio 6 meses",
-                    line=dict(color=GRIS, width=2), hovertemplate="Promedio 6 m: %{y:,.1f}<extra></extra>")
-    fig.add_scatter(x=x, y=q[4], mode="lines", line=dict(width=0), showlegend=False,
-                    hovertemplate=f"Escenario alto: %{{y:,.1f}}<extra></extra>")
-    fig.add_scatter(x=x, y=q[0], mode="lines", fill="tonexty", fillcolor=rgba(color, 0.15), line=dict(width=0),
-                    name=f"Rango probable ({confianza} %)", hovertemplate="Escenario bajo: %{y:,.1f}<extra></extra>")
-    fig.add_scatter(x=x, y=q[3], mode="lines", line=dict(width=0), showlegend=False, hoverinfo="skip")
-    fig.add_scatter(x=x, y=q[1], mode="lines", fill="tonexty", fillcolor=rgba(color, 0.32), line=dict(width=0),
-                    name="Rango más probable (50 %)", hoverinfo="skip")
-    fig.add_scatter(x=x, y=q[2], name="Pronóstico (valor más probable)", mode="lines+markers",
-                    line=dict(color=color, width=3), hovertemplate="Más probable: %{y:,.1f}<extra></extra>")
-    fig.add_shape(type="line", x0=x[0], x1=x[0], y0=0, y1=1, yref="paper", line=dict(color=GRIS, dash="dash"))
-    fig.add_annotation(x=x[0], y=1, yref="paper", text="  Pronóstico →", showarrow=False, xanchor="left",
-                       yanchor="top", font=dict(color=GRIS))
-    inicio_vista = max(completo.index[0], x[0] - pd.DateOffset(months=36)) if len(completo) else x[0]
-    fig.update_layout(hovermode="x unified", bargap=0.2, yaxis_title=eje)
-    fig.update_xaxes(range=[inicio_vista - pd.Timedelta(days=20), x[-1] + pd.Timedelta(days=20)])
-    return estilo(fig, 430, titulo)
+ESCALA_ESCENARIOS = [[0, "#d1495b"], [0.3, "#b45bb5"], [0.55, "#6a6fe0"], [0.8, "#3c9fd8"], [1, "#2ec4b6"]]
+MES_CORTO = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"]
+N_LINEAS = 150
+
+
+def etiqueta_mes(ts: pd.Timestamp) -> str:
+    return f"{MES_CORTO[ts.month - 1]} {ts.year % 100:02d}"
+
+
+def trayectorias(col: str, matriz: np.ndarray, titulo: str, unidad: str) -> go.Figure:
+    """Abanico de escenarios Monte Carlo con la distribución del último mes al costado."""
+    from plotly.colors import sample_colorscale
+    from scipy.stats import gaussian_kde
+
+    hist = an.mensual[~an.mensual["parcial"]].tail(24)
+    meses = sim.meses
+    ancla_x, ancla_y = hist.index[-1], float(hist[col].iloc[-1])
+    x_tray = [ancla_x, *meses]
+
+    total = matriz.sum(1)
+    orden = np.argsort(total)
+    elegidos = orden[np.linspace(0, len(orden) - 1, min(N_LINEAS, len(orden))).astype(int)]
+    rangos = np.linspace(0, 1, len(elegidos))
+    colores = sample_colorscale(ESCALA_ESCENARIOS, list(rangos))
+
+    fig = make_subplots(rows=1, cols=2, shared_yaxes=True, column_widths=[0.85, 0.15], horizontal_spacing=0.012)
+    fin_x = meses[-1] + pd.Timedelta(days=15)
+    fig.add_vrect(x0=ancla_x, x1=fin_x, fillcolor=rgba(AZUL, 0.06), line_width=0, layer="below", row=1, col=1)
+    fig.add_annotation(x=ancla_x, y=1, xref="x", yref="paper", xanchor="left", yanchor="top", showarrow=False,
+                       text=f"<b>Proyección {etiqueta_mes(meses[0])} – {etiqueta_mes(meses[-1])}</b>",
+                       font=dict(color=NAVY, size=13), xshift=8, yshift=-4)
+
+    for i, r, c in zip(elegidos, rangos, colores):
+        fig.add_scatter(x=x_tray, y=[ancla_y, *matriz[i]], mode="lines", line=dict(color=c, width=1),
+                        opacity=0.45, showlegend=False, row=1, col=1,
+                        hovertemplate=(f"Escenario del percentil {r * 100:.0f}<br>%{{x|%m/%Y}}: %{{y:,.0f}} {unidad}"
+                                       f"<br>Total del período: {num(total[i])} {unidad}<extra></extra>"))
+    fig.add_scatter(x=hist.index, y=hist[col], mode="lines", line=dict(color=NAVY, width=3), name="Real",
+                    hovertemplate=f"Real %{{x|%m/%Y}}: %{{y:,.0f}} {unidad}<extra></extra>", row=1, col=1)
+    if an.mes_en_curso:
+        m = an.mes_en_curso
+        fig.add_scatter(x=[m["mes"]], y=[m[col]], mode="markers", name="Mes en curso (hasta hoy)",
+                        marker=dict(color="white", size=9, line=dict(color=NAVY, width=2), symbol="diamond"),
+                        hovertemplate=(f"Registrado hasta el {m['corte']:%d/%m}: %{{y:,.0f}} {unidad}<extra></extra>"),
+                        row=1, col=1)
+    media = matriz.mean(0)
+    fig.add_scatter(x=x_tray, y=[ancla_y, *media], mode="lines+markers", name="Pronóstico para planear (media)",
+                    line=dict(color="#111111", width=2.5, dash="dash"),
+                    marker=dict(color="white", size=8, line=dict(color="#111111", width=2)),
+                    hovertemplate=f"Media %{{x|%m/%Y}}: %{{y:,.1f}} {unidad}<extra></extra>", row=1, col=1)
+
+    ultimo = matriz[:, -1]
+    if np.allclose(ultimo % 1, 0):
+        paso = max(1, int(np.ceil((ultimo.max() - ultimo.min() + 1) / 25)))
+        bordes = np.arange(ultimo.min() - 0.5, ultimo.max() + paso + 0.5, paso)
+    else:
+        bordes = np.histogram_bin_edges(ultimo, bins=25)
+    conteo, bordes = np.histogram(ultimo, bins=bordes)
+    centros = (bordes[:-1] + bordes[1:]) / 2
+    pos = [(ultimo <= c).mean() for c in centros]
+    fig.add_bar(x=conteo, y=centros, orientation="h", width=(bordes[1] - bordes[0]) * 0.85,
+                marker_color=sample_colorscale(ESCALA_ESCENARIOS, pos), showlegend=False, row=1, col=2,
+                hovertemplate=f"%{{y:,.0f}} {unidad}: %{{x}} escenarios<extra></extra>")
+    if ultimo.std() > 0:
+        grilla = np.linspace(max(0, ultimo.min() - ultimo.std()), ultimo.max() + ultimo.std(), 200)
+        dens = gaussian_kde(ultimo)(grilla)
+        fig.add_scatter(x=dens / dens.max() * conteo.max(), y=grilla, mode="lines", line=dict(color=NAVY, width=2),
+                        showlegend=False, hoverinfo="skip", row=1, col=2)
+    p_lo, p_hi = np.percentile(ultimo, [LO, HI])
+    for v, txt in [(p_hi, f"P{HI}"), (p_lo, f"P{LO}")]:
+        fig.add_shape(type="line", xref="x2 domain", x0=0, x1=1, yref="y", y0=v, y1=v,
+                      line=dict(color=NAVY, width=1, dash="dot"))
+        fig.add_annotation(xref="x2 domain", x=1, y=v, yref="y", text=f"<b>{txt}</b>", showarrow=False,
+                           xanchor="right", yanchor="bottom", font=dict(size=11, color=NAVY))
+    fig.add_annotation(xref="x2 domain", x=0, yref="paper", y=1.0, yanchor="bottom", xanchor="left", showarrow=False,
+                       text=f"<b>Distribución {etiqueta_mes(meses[-1])}</b>", font=dict(size=12, color=NAVY))
+    fig.add_annotation(xref="x2 domain", x=0, yref="paper", y=-0.1, yanchor="top", xanchor="left", showarrow=False,
+                       text=f"<b>IC {confianza} %: {num(p_lo)} – {num(p_hi)} {unidad}</b>", font=dict(size=12, color=NAVY))
+
+    techo = max(matriz[elegidos].max(), hist[col].max(), ancla_y) * 1.06
+    ticks = pd.date_range(hist.index[0], meses[-1], freq="4MS")
+    fig.update_xaxes(tickvals=ticks, ticktext=[etiqueta_mes(t) for t in ticks], showgrid=False,
+                     range=[hist.index[0] - pd.Timedelta(days=10), fin_x], row=1, col=1)
+    fig.update_xaxes(visible=False, row=1, col=2)
+    fig.update_yaxes(range=[0, techo], ticksuffix=f" {unidad}" if unidad == "h" else "", gridcolor=rgba(GRIS, 0.2),
+                     griddash="dot", zeroline=True, row=1, col=1)
+    estilo(fig, 520, titulo)
+    fig.update_layout(hovermode="closest", bargap=0, margin=dict(l=10, r=40, t=34, b=60),
+                      legend=dict(orientation="h", yanchor="top", y=-0.08, x=0))
+    return fig
+
+
+def leyenda_trayectorias() -> None:
+    items = [
+        (f"background:linear-gradient(90deg,{ESCALA_ESCENARIOS[0][1]},{ESCALA_ESCENARIOS[2][1]},{ESCALA_ESCENARIOS[-1][1]})",
+         "Escenarios: rojo = bajos · morado = típicos · verde‑azul = altos"),
+        (f"background:{NAVY};height:4px", "Real"),
+        ("background:repeating-linear-gradient(90deg,#111 0 6px,transparent 6px 10px)", "Pronóstico para planear (media)"),
+        (f"background:{rgba(AZUL, .18)};height:12px", "Zona proyectada"),
+    ]
+    st.markdown("<div class='leyenda'>" + "".join(f"<span><i class='sw' style='{e}'></i>{t}</span>" for e, t in items)
+                + "<span>· Panel derecho: distribución del último mes</span></div>", unsafe_allow_html=True)
 
 
 def histograma(valores: np.ndarray, titulo: str, eje: str, color: str) -> go.Figure:
     fig = go.Figure(go.Histogram(x=valores, nbinsx=50, marker_color=rgba(color, 0.55),
                                  marker_line=dict(color=color, width=0.5),
                                  hovertemplate="%{x}<br>%{y} escenarios<extra></extra>"))
-    for p, c, d, txt in [(LO, VERDE, "dash", "Escenario bajo"), (50, AMBAR, "solid", "Más probable"),
-                         (HI, ROJO, "dash", "Escenario alto")]:
+    for p, c, d, txt, xa, ya in [(LO, VERDE, "dash", "Bajo", "right", 1.0), (50, AMBAR, "solid", "Más probable", "center", 1.075),
+                                 (HI, ROJO, "dash", "Alto", "left", 1.0)]:
         v = np.percentile(valores, p)
-        fig.add_vline(x=v, line=dict(color=c, dash=d, width=2),
-                      annotation=dict(text=f"{txt}: {num(v)}", font=dict(color=c), yanchor="top"))
+        fig.add_vline(x=v, line=dict(color=c, dash=d, width=2))
+        fig.add_annotation(x=v, y=ya, yref="paper", xanchor=xa, yanchor="bottom", showarrow=False,
+                           text=f"<b>{txt}: {num(v)}</b>", font=dict(color=c, size=12), bgcolor="rgba(255,255,255,.85)")
     fig.update_layout(xaxis_title=eje, yaxis_title="Número de escenarios", showlegend=False, bargap=0.05)
-    return estilo(fig, 340, titulo)
+    estilo(fig, 370, titulo)
+    fig.update_layout(margin=dict(t=92), title_y=0.97)
+    return fig
 
 
 # ── Pestañas ───────────────────────────────────────────────────────────────
@@ -304,19 +485,27 @@ tabs = st.tabs([
 
 # 1. ¿Cuántas fallas vienen?
 with tabs[0]:
-    conclusion("info", nv.lectura_abanico(sim.meses, sim.fallas, LO, HI, confianza, "fallas"))
-    st.plotly_chart(abanico("fallas", sim.fallas, "Fallas por mes: lo que pasó y lo que viene", "Fallas por mes", AZUL),
-                    width="stretch")
+    seccion("Escenarios de fallas por mes", f"{num(min(N_LINEAS, n_sim))} de {num(n_sim)} futuros simulados, coloreados según su nivel")
+    leyenda_trayectorias()
+    st.plotly_chart(trayectorias("fallas", sim.fallas, None, "fallas"), width="stretch")
+    conclusion("info", nv.lectura_trayectorias(sim.meses, sim.fallas, an.mensual, LO, HI, confianza, "fallas",
+                                               n_sim, min(N_LINEAS, n_sim), an.mes_en_curso))
     como_leer(
-        "- **Barras grises**: fallas reales de cada mes. La barra rayada es el mes en curso, aún incompleto.\n"
-        "- **Línea gris**: promedio de los últimos 6 meses; muestra si la tendencia sube o baja.\n"
-        "- **Línea azul**: el número de fallas más probable para cada mes futuro.\n"
-        f"- **Franja clara**: rango donde caerá el resultado real {confianza // 10} de cada 10 veces. "
-        "**Franja oscura**: la mitad central de los escenarios.\n"
-        "- Use los botones del gráfico para acercar, o pase el cursor sobre cada mes para ver los valores.")
-    st.plotly_chart(abanico("horas", sim.horas, "Horas de parada por mes: lo que pasó y lo que viene",
-                            "Horas de parada por mes", ROJO), width="stretch")
-    st.markdown(":material/schedule: " + nv.lectura_abanico(sim.meses, sim.horas, LO, HI, confianza, "horas de parada", explicar=False))
+        f"- **¿Por qué tantas líneas?** Ningún pronóstico de un solo número acierta. El modelo simula {num(n_sim)} futuros "
+        f"posibles a partir del historial y aquí se dibujan {min(N_LINEAS, n_sim)}, escogidos para representar todo el rango.\n"
+        "- **Color de cada línea**: según cuántas fallas acumula ese escenario en todo el período. Verde‑azul = años con "
+        "muchas fallas; morado = años típicos; rojo = años con pocas fallas.\n"
+        "- **Línea punteada con círculos**: el promedio de todos los escenarios. Es la cifra para presupuestar y planear.\n"
+        "- **Línea azul oscura**: lo que realmente ocurrió. Todas las simulaciones parten del último mes real.\n"
+        "- **Panel derecho**: cuántos escenarios terminan en cada valor en el último mes. La campana alta indica el "
+        f"resultado más probable; entre las líneas P{LO} y P{HI} quedan {confianza // 10} de cada 10 escenarios.\n"
+        "- Que una línea suba mucho un mes no es una predicción de ese mes: es un futuro posible entre miles.")
+
+    seccion("Escenarios de horas de parada por mes", "Mismo ejercicio, medido en tiempo de línea detenida")
+    leyenda_trayectorias()
+    st.plotly_chart(trayectorias("horas", sim.horas, None, "h"), width="stretch")
+    conclusion("info", nv.lectura_trayectorias(sim.meses, sim.horas, an.mensual.rename(columns={"horas": "h"}), LO, HI,
+                                               confianza, "h", n_sim, min(N_LINEAS, n_sim), an.mes_en_curso, resumida=True))
     with st.expander("Ver la tabla mes a mes", icon=":material/table:"):
         tabla = sim.tabla(LO, HI)
         tabla.columns = ["Mes", "Fallas (escenario bajo)", "Fallas (más probable)", "Fallas (promedio)",
@@ -439,8 +628,9 @@ with tabs[3]:
     fig = go.Figure(go.Bar(x=sim.meses, y=prob_mes,
                            marker_color=[ROJO if p > .5 else (AMBAR if p > .2 else VERDE) for p in prob_mes],
                            text=[pct(p) for p in prob_mes], textposition="outside",
-                           hovertemplate="%{x|%b %Y}: %{y:.1%}<extra></extra>"))
-    fig.update_layout(yaxis=dict(tickformat=".0%", range=[0, 1.1], title="Probabilidad"))
+                           hovertemplate="%{x|%m/%Y}: %{y:.1%}<extra></extra>"))
+    fig.update_layout(yaxis=dict(tickformat=".0%", range=[0, 1.1], title="Probabilidad"),
+                      xaxis=dict(tickvals=list(sim.meses), ticktext=[etiqueta_mes(m) for m in sim.meses]))
     c3.plotly_chart(estilo(fig, 360, f"Probabilidad de pasar de {meta_mes} fallas en cada mes"), width="stretch")
     c3.caption("Verde: menos de 20 % de riesgo · Ámbar: entre 20 % y 50 % · Rojo: más probable fallar la meta que cumplirla.")
 
@@ -498,8 +688,12 @@ with tabs[4]:
     fig.add_hline(y=comp["Horas media"].mean(), line=dict(color=GRIS, dash="dot"))
     fig.add_annotation(x=1, y=1, xref="paper", yref="paper", text="PRIORIDAD", showarrow=False,
                        font=dict(color=ROJO, size=12), xanchor="right", yanchor="top")
+    rx = comp["Fallas media"].max() - comp["Fallas media"].min()
+    ry = comp["Horas media"].max() - comp["Horas media"].min()
     fig.update_layout(showlegend=False, xaxis_title="Fallas esperadas (frecuencia)",
-                      yaxis_title="Horas de parada esperadas (impacto)")
+                      yaxis_title="Horas de parada esperadas (impacto)",
+                      xaxis_range=[comp["Fallas media"].min() - .12 * rx, comp["Fallas media"].max() + .12 * rx],
+                      yaxis_range=[comp["Horas media"].min() - .15 * ry, comp["Horas media"].max() + .2 * ry])
     c1.plotly_chart(estilo(fig, 430, "Matriz de riesgo: frecuencia contra impacto"), width="stretch")
     c1.caption("Cada burbuja es una línea; su tamaño es lo que tarda cada reparación. Las líneas punteadas marcan el "
                "promedio: arriba a la derecha están las líneas que fallan más y pierden más horas.")
@@ -594,7 +788,7 @@ with tabs[6]:
         c2.caption("Tasa de falla h(t). Si la curva baja, el riesgo es mayor justo después de una falla (fallas "
                    "repetidas); si es plana, las fallas son al azar; si sube, hay desgaste.")
 
-        st.markdown("##### Comparación de modelos matemáticos")
+        seccion("Comparación de modelos matemáticos")
         mejor = an.ajustes[0].aic
         st.dataframe(pd.DataFrame([{
             "Modelo": a.nombre, "Parámetros": a.parametros(), "Tiempo medio entre fallas (días)": a.media,

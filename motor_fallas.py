@@ -214,7 +214,29 @@ def _muestreador_parada(paradas: np.ndarray, modelo: str, rng: np.random.Generat
     return lambda n: np.minimum(rng.lognormal(np.log(escala), s, size=n), tope)
 
 
-def _renovacion(muestreo, bordes: np.ndarray, n_sim: int, muestreo_parada):
+def _residual_parametrico(dist, edad: float, rng: np.random.Generator):
+    """Tiempo hasta la próxima falla dado que ya pasaron `edad` días sin fallar."""
+    f_edad = float(dist.cdf(edad))
+
+    def muestrear(n: int) -> np.ndarray:
+        with np.errstate(all="ignore"):
+            x = dist.ppf(f_edad + rng.uniform(size=n) * (1 - f_edad)) - edad
+        malos = ~np.isfinite(x) | (x < 0)
+        x[malos] = dist.rvs(size=int(malos.sum()), random_state=rng)
+        return x
+
+    return muestrear
+
+
+def _residual_empirico(tbf: np.ndarray, edad: float, rng: np.random.Generator):
+    candidatos = tbf[tbf > edad] - edad
+    if len(candidatos) == 0:
+        return lambda n: rng.choice(tbf, size=n)
+    return lambda n: rng.choice(candidatos, size=n)
+
+
+def _renovacion(muestreo, primero, bordes: np.ndarray, n_sim: int, muestreo_parada):
+    """Tiempos medidos desde el corte de datos; `primero` muestrea la vida residual."""
     n_meses = len(bordes) - 1
     horizonte = bordes[-1]
     media = float(np.mean(muestreo(20000)))
@@ -223,7 +245,7 @@ def _renovacion(muestreo, bordes: np.ndarray, n_sim: int, muestreo_parada):
     horas = np.zeros((n_sim, n_meses))
     for a in range(0, n_sim, BLOQUE_SIM):
         n = min(BLOQUE_SIM, n_sim - a)
-        tiempos = np.cumsum(muestreo((n, bloque)), axis=1)
+        tiempos = np.cumsum(np.hstack([primero(n)[:, None], muestreo((n, bloque - 1))]), axis=1)
         while tiempos[:, -1].min() < horizonte:
             extra = np.cumsum(muestreo((n, bloque)), axis=1) + tiempos[:, -1:]
             tiempos = np.hstack([tiempos, extra])
@@ -257,6 +279,7 @@ class Analisis:
     mensual: pd.DataFrame
     sim: ResultadoSim
     config: ConfigSim
+    mes_en_curso: dict | None = None
 
     @property
     def mtbf_h(self) -> float:
@@ -299,29 +322,44 @@ def analizar_unidad(df: pd.DataFrame, corte: pd.Timestamp, cfg: ConfigSim) -> An
 
     mensual = serie_mensual(df, corte)
     rng = np.random.default_rng(cfg.semilla)
-    inicio = (corte.to_period("M") + 1).to_timestamp()
+    # Si el mes del corte está incompleto, el pronóstico arranca en él: lo ya ocurrido + lo que falta simular.
+    parcial = bool(mensual["parcial"].iloc[-1])
+    mes_corte = corte.to_period("M").to_timestamp()
+    inicio = mes_corte if parcial else mes_corte + pd.DateOffset(months=1)
     meses = pd.date_range(inicio, periods=cfg.horizonte + 1, freq="MS")
     muestreo_parada = _muestreador_parada(paradas, cfg.modelo_parada, rng)
 
     if cfg.metodo == "binomial_negativa":
         conteos = mensual.loc[~mensual["parcial"], "fallas"].to_numpy(dtype=float)
         fallas = _binomial_negativa(conteos, cfg.n_sim, cfg.horizonte, rng)
+        if parcial:
+            restante = (meses[1] - corte) / (meses[1] - meses[0])
+            fallas[:, 0] = rng.binomial(fallas[:, 0], restante)
         celdas = np.repeat(np.arange(fallas.size), fallas.ravel())
         horas = np.bincount(celdas, weights=muestreo_parada(celdas.size), minlength=fallas.size).reshape(fallas.shape)
     else:
+        edad = max((corte - df["inicio"].max()) / pd.Timedelta(days=1), 0.0)
         if cfg.metodo == "bootstrap":
             muestreo = lambda size: rng.choice(tbf, size=size)
+            primero = _residual_empirico(tbf, edad, rng)
         else:
             dist = ajuste.dist
             muestreo = lambda size: dist.rvs(size=size, random_state=rng)
-        ultima = df["inicio"].max()
-        bordes = ((meses - ultima) / pd.Timedelta(days=1)).to_numpy(dtype=float)
-        fallas, horas = _renovacion(muestreo, bordes, cfg.n_sim, muestreo_parada)
+            primero = _residual_parametrico(dist, edad, rng)
+        bordes = ((meses - corte) / pd.Timedelta(days=1)).to_numpy(dtype=float)
+        fallas, horas = _renovacion(muestreo, primero, bordes, cfg.n_sim, muestreo_parada)
+
+    mes_en_curso = None
+    if parcial:
+        obs = mensual.iloc[-1]
+        fallas[:, 0] += int(obs["fallas"])
+        horas[:, 0] += float(obs["horas"])
+        mes_en_curso = {"mes": meses[0], "corte": corte, "fallas": int(obs["fallas"]), "horas": float(obs["horas"])}
 
     return Analisis(
         n_fallas=len(df), desde=df["inicio"].min(), corte=corte, tbf=tbf, paradas=paradas,
         ajustes=ajustes, ajuste=ajuste, mensual=mensual,
-        sim=ResultadoSim(meses[:-1], fallas, horas), config=cfg,
+        sim=ResultadoSim(meses[:-1], fallas, horas), config=cfg, mes_en_curso=mes_en_curso,
     )
 
 
