@@ -1,7 +1,0 @@
-﻿Proceso,Nombre,Fallas_hist_total,TBF_medio_dias,TBF_mediana_dias,Weibull_beta,Weibull_eta_dias,Interpretacion_beta,Fallas_anual_media,Fallas_anual_P10,Fallas_anual_P90,Parada_anual_hrs_media,Parada_anual_hrs_P10,Parada_anual_hrs_P90
-LGC01,Línea Galvanizado Continuo 01,787,3.89,2.0,1.1142,4.08,Desgaste progresivo (tasa creciente),92,81,103,272.8,182.4,374.6
-LGC02,Línea Galvanizado Continuo 02,853,3.84,2.0,0.9335,3.68,Mortalidad infantil (tasa decreciente),97,84,111,390.1,273.8,524.3
-LPC01,Línea Pintura Continuo 01,578,4.86,3.0,1.0002,4.86,Fallas aleatorias (tasa constante),75,64,86,215.6,152.1,288.3
-TUB02,Tubería 02,734,4.09,2.0,1.0339,4.15,Fallas aleatorias (tasa constante),89,77,100,344.6,269.8,425.1
-TUB03,Tubería 03,801,3.59,2.0,1.1415,3.79,Desgaste progresivo (tasa creciente),100,89,111,261.4,203.4,325.4
-TUB04,Tubería 04,649,3.14,2.0,1.1781,3.36,Desgaste progresivo (tasa creciente),113,102,125,225.3,174.2,282.8
