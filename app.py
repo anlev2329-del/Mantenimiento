@@ -12,9 +12,11 @@ import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
+import plotly.io as pio
 import streamlit as st
 from plotly.subplots import make_subplots
 
+import informe_pdf as ip
 import motor_fallas as mf
 import narrativa as nv
 from narrativa import num, pct
@@ -117,6 +119,29 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
+
+
+# Plantilla Plotly corporativa: se aplica a todos los gráficos (theme=None evita que Streamlit la reemplace).
+pio.templates["corporativo"] = go.layout.Template(layout=dict(
+    font=dict(family=FUENTE, size=12, color="#3d5166"),
+    colorway=SECUENCIA,
+    paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+    xaxis=dict(gridcolor="rgba(29,45,62,0.08)", linecolor="#9aa9b9", zeroline=False, ticks="", showline=True,
+               title=dict(font=dict(size=11.5, color="#556b82"))),
+    yaxis=dict(gridcolor="rgba(29,45,62,0.08)", linecolor="#9aa9b9", zeroline=False, ticks="",
+               title=dict(font=dict(size=11.5, color="#556b82"))),
+    hoverlabel=dict(bgcolor="#1d2d3e", bordercolor="#1d2d3e", font=dict(family=FUENTE, color="#ffffff", size=12)),
+    legend=dict(font=dict(size=11.5), bgcolor="rgba(0,0,0,0)"),
+    coloraxis=dict(colorbar=dict(outlinewidth=0, thickness=12)),
+))
+pio.templates.default = "plotly_white+corporativo"
+CONFIG_GRAF = {
+    "displaylogo": False,
+    "modeBarButtonsToRemove": ["select2d", "lasso2d", "autoScale2d", "toggleSpikelines",
+                               "hoverClosestCartesian", "hoverCompareCartesian"],
+    "toImageButtonOptions": {"format": "png", "scale": 3, "filename": "grafico_pronostico_fallas"},
+    "locale": "es",
+}
 
 
 def rgba(hex_color: str, alpha: float) -> str:
@@ -475,6 +500,7 @@ tabs = st.tabs([
     ":material/compare_arrows: Comparar líneas",
     ":material/verified: ¿Es confiable?",
     ":material/science: Análisis técnico",
+    ":material/picture_as_pdf: Informe PDF",
     ":material/menu_book: Glosario",
 ])
 
@@ -482,7 +508,7 @@ tabs = st.tabs([
 with tabs[0]:
     seccion("Escenarios de fallas por mes", f"{num(min(N_LINEAS, n_sim))} de {num(n_sim)} futuros simulados, coloreados según su nivel")
     leyenda_trayectorias()
-    st.plotly_chart(trayectorias("fallas", sim.fallas, None, "fallas"), width="stretch")
+    st.plotly_chart(trayectorias("fallas", sim.fallas, None, "fallas"), width="stretch", theme=None, config=CONFIG_GRAF)
     conclusion("info", nv.lectura_trayectorias(sim.meses, sim.fallas, an.mensual, LO, HI, confianza, "fallas",
                                                n_sim, min(N_LINEAS, n_sim), an.mes_en_curso))
     como_leer(
@@ -498,7 +524,7 @@ with tabs[0]:
 
     seccion("Escenarios de horas de parada por mes", "Mismo ejercicio, medido en tiempo de línea detenida")
     leyenda_trayectorias()
-    st.plotly_chart(trayectorias("horas", sim.horas, None, "h"), width="stretch")
+    st.plotly_chart(trayectorias("horas", sim.horas, None, "h"), width="stretch", theme=None, config=CONFIG_GRAF)
     conclusion("info", nv.lectura_trayectorias(sim.meses, sim.horas, an.mensual.rename(columns={"horas": "h"}), LO, HI,
                                                confianza, "h", n_sim, min(N_LINEAS, n_sim), an.mes_en_curso, resumida=True))
     with st.expander("Ver la tabla mes a mes", icon=":material/table:"):
@@ -543,20 +569,26 @@ with tabs[1]:
         "sin fallar y su patrón histórico.\n"
         "- **Horas de parada esperadas**: combina probabilidad e impacto; es el mejor criterio para priorizar.\n"
         "- Un equipo puede tener probabilidad baja pero aparecer arriba si cada falla suya detiene la línea muchas horas.")
-    top20 = top.head(20)
-    fig = make_subplots(specs=[[{"secondary_y": True}]])
-    fig.add_bar(x=top20["Equipo"], y=top20["Horas parada"], name="Horas perdidas", marker_color=rgba(ROJO, .7),
-                hovertemplate="%{x}<br>%{y:,.1f} h<extra></extra>")
-    fig.add_scatter(x=top20["Equipo"], y=acum.head(20), name="% acumulado del total", secondary_y=True,
-                    line=dict(color=AZUL, width=3), hovertemplate="%{y:.1%}<extra></extra>")
-    fig.add_hline(y=0.8, line=dict(color=GRIS, dash="dash"), secondary_y=True,
-                  annotation=dict(text="80 %", font=dict(color=GRIS)))
-    fig.update_yaxes(title_text="Horas perdidas", secondary_y=False)
-    fig.update_yaxes(title_text="% acumulado", tickformat=".0%", range=[0, 1.05], secondary_y=True)
-    fig.update_xaxes(tickangle=-35, tickfont=dict(size=10))
-    st.plotly_chart(estilo(fig, 480, f"Los 20 equipos con más horas perdidas ({n80} equipos suman el 80 %)"),
-                    width="stretch")
-    como_leer("Diagrama de Pareto. Las barras son las horas perdidas por cada equipo y la línea azul el porcentaje "
+    top15 = top.head(15).iloc[::-1]
+    corto = [e if len(e) <= 42 else e[:40] + "…" for e in top15["Equipo"]]
+    acum15 = acum.head(15).iloc[::-1]
+    fig = make_subplots(rows=1, cols=2, shared_yaxes=True, column_widths=[0.78, 0.22], horizontal_spacing=0.02)
+    fig.add_bar(y=corto, x=top15["Horas parada"], orientation="h", marker_color=AZUL, name="Horas perdidas",
+                text=[f"{num(v)} h" for v in top15["Horas parada"]], textposition="outside", cliponaxis=False,
+                customdata=top15["Equipo"], hovertemplate="%{customdata}<br>%{x:,.1f} h perdidas<extra></extra>",
+                row=1, col=1)
+    fig.add_scatter(y=corto, x=acum15, mode="lines+markers+text", line=dict(color=AMBAR, width=2.5), name="% acumulado",
+                    marker=dict(size=7, color=AMBAR), text=[pct(v) for v in acum15], textposition="middle right",
+                    textfont=dict(size=10, color=NAVY), hovertemplate="%{x:.1%} del total acumulado<extra></extra>",
+                    row=1, col=2)
+    fig.add_vline(x=0.8, line=dict(color=GRIS, dash="dot"), row=1, col=2)
+    fig.update_xaxes(title_text="Horas perdidas en el historial", row=1, col=1)
+    fig.update_xaxes(tickformat=".0%", range=[0, 1.15], title_text="Acumulado", row=1, col=2)
+    fig.update_yaxes(tickfont=dict(size=10.5), showgrid=False)
+    fig.update_layout(showlegend=False, bargap=0.28)
+    st.plotly_chart(estilo(fig, 520, f"Los 15 equipos con más horas perdidas · {n80} equipos suman el 80 %"),
+                    width="stretch", theme=None, config=CONFIG_GRAF)
+    como_leer("Diagrama de Pareto. Las barras son las horas perdidas por cada equipo y la línea ámbar el porcentaje "
               "acumulado. Los equipos a la izquierda de donde la línea cruza el 80 % son los «pocos vitales»: "
               "atenderlos resuelve la mayor parte del problema.")
 
@@ -573,7 +605,7 @@ with tabs[2]:
     fig = px.sunburst(jer, path=["causa", "sintoma"], values=metrica, color="causa", color_discrete_sequence=SECUENCIA)
     fig.update_traces(insidetextorientation="radial", insidetextfont=dict(color="white"), marker_line_color=FONDO,
                       hovertemplate="%{label}<br>%{value:,.0f}<br>%{percentParent:.1%} del grupo<extra></extra>")
-    c1.plotly_chart(estilo(fig, 520, "Tipo de falla (centro) y síntoma (anillo exterior)"), width="stretch")
+    c1.plotly_chart(estilo(fig, 520, "Tipo de falla (centro) y síntoma (anillo exterior)"), width="stretch", theme=None, config=CONFIG_GRAF)
     c1.caption("Haga clic en un tipo de falla para ampliarlo; clic en el centro para volver.")
 
     est = unidad.assign(anio=unidad["inicio"].dt.year, mes=unidad["inicio"].dt.month)
@@ -583,20 +615,20 @@ with tabs[2]:
     fig = px.imshow(piv.values, x=meses_es, y=[str(a) for a in piv.index], text_auto=True, aspect="auto",
                     color_continuous_scale=[[0, "#eef3f8"], [0.5, "#6fa8dc"], [1, "#0b4f94"]], labels=dict(color="Fallas"))
     fig.update_traces(hovertemplate="%{y} %{x}: %{z} fallas<extra></extra>")
-    c2.plotly_chart(estilo(fig, 300, "¿Hay meses del año con más fallas?"), width="stretch")
+    c2.plotly_chart(estilo(fig, 300, "¿Hay meses del año con más fallas?"), width="stretch", theme=None, config=CONFIG_GRAF)
     c2.caption("Cada celda es el número de fallas de ese mes. Columnas oscuras repetidas año tras año indican estacionalidad.")
 
     det = unidad.groupby("detalle_causa").agg(fallas=("inicio", "size"), horas=("duracion_h", "sum"))
     det = det.sort_values(metrica, ascending=True).tail(10)
     fig = go.Figure(go.Bar(y=det.index, x=det[metrica], orientation="h", marker_color=rgba(VIOLETA, .7),
                            hovertemplate="%{y}: %{x:,.0f}<extra></extra>"))
-    c2.plotly_chart(estilo(fig, 320, "Las 10 causas raíz más frecuentes"), width="stretch")
+    c2.plotly_chart(estilo(fig, 320, "Las 10 causas raíz más frecuentes"), width="stretch", theme=None, config=CONFIG_GRAF)
 
     tendencia = unidad.set_index("inicio").groupby("causa").resample("QS").size().unstack(0).fillna(0)
     fig = px.area(tendencia, color_discrete_sequence=SECUENCIA,
                   labels=dict(value="Fallas por trimestre", inicio="Trimestre", causa="Tipo de falla"))
     fig.update_layout(legend_title_text="", xaxis_title=None)
-    st.plotly_chart(estilo(fig, 360, "¿Qué tipo de falla está creciendo o bajando?"), width="stretch")
+    st.plotly_chart(estilo(fig, 360, "¿Qué tipo de falla está creciendo o bajando?"), width="stretch", theme=None, config=CONFIG_GRAF)
     st.caption("Cada franja de color es un tipo de falla; su grosor es el número de fallas de cada trimestre.")
 
 # 4. ¿Cumpliré mi meta?
@@ -627,7 +659,7 @@ with tabs[3]:
                            hovertemplate="%{x|%m/%Y}: %{y:.1%}<extra></extra>"))
     fig.update_layout(yaxis=dict(tickformat=".0%", range=[0, 1.1], title="Probabilidad"),
                       xaxis=dict(tickvals=list(sim.meses), ticktext=[etiqueta_mes(m) for m in sim.meses]))
-    c3.plotly_chart(estilo(fig, 360, f"Probabilidad de pasar de {meta_mes} fallas en cada mes"), width="stretch")
+    c3.plotly_chart(estilo(fig, 360, f"Probabilidad de pasar de {meta_mes} fallas en cada mes"), width="stretch", theme=None, config=CONFIG_GRAF)
     c3.caption("Verde: menos de 20 % de riesgo · Ámbar: entre 20 % y 50 % · Rojo: más probable fallar la meta que cumplirla.")
 
     xs = np.sort(tot_h)
@@ -640,15 +672,15 @@ with tabs[3]:
                        arrowcolor=GRIS, ax=60, ay=-40)
     fig.update_layout(xaxis_title=f"Horas de parada en {horizonte} meses",
                       yaxis=dict(title="Probabilidad de llegar a ese valor o más", tickformat=".0%"), showlegend=False)
-    c4.plotly_chart(estilo(fig, 360, "¿Qué tan probable es perder X horas o más?"), width="stretch")
+    c4.plotly_chart(estilo(fig, 360, "¿Qué tan probable es perder X horas o más?"), width="stretch", theme=None, config=CONFIG_GRAF)
     c4.caption("Lea la curva así: elija un número de horas en el eje inferior y suba hasta la curva; "
                "la altura es la probabilidad de perder esas horas o más.")
 
     c5, c6 = st.columns(2)
     c5.plotly_chart(histograma(tot_f, f"Todos los escenarios de fallas en {horizonte} meses", "Fallas totales", AZUL),
-                    width="stretch")
+                    width="stretch", theme=None, config=CONFIG_GRAF)
     c6.plotly_chart(histograma(tot_h, f"Todos los escenarios de horas de parada en {horizonte} meses", "Horas totales", ROJO),
-                    width="stretch")
+                    width="stretch", theme=None, config=CONFIG_GRAF)
     como_leer(f"Cada barra cuenta cuántos de los {num(n_sim)} futuros simulados terminaron con ese total. La línea "
               "ámbar es el resultado más probable; entre las líneas verde y roja queda el "
               f"{confianza} % de los escenarios. Una campana ancha significa más incertidumbre.")
@@ -690,7 +722,7 @@ with tabs[4]:
                       yaxis_title="Horas de parada esperadas (impacto)",
                       xaxis_range=[comp["Fallas media"].min() - .12 * rx, comp["Fallas media"].max() + .12 * rx],
                       yaxis_range=[comp["Horas media"].min() - .15 * ry, comp["Horas media"].max() + .2 * ry])
-    c1.plotly_chart(estilo(fig, 430, "Matriz de riesgo: frecuencia contra impacto"), width="stretch")
+    c1.plotly_chart(estilo(fig, 430, "Matriz de riesgo: frecuencia contra impacto"), width="stretch", theme=None, config=CONFIG_GRAF)
     c1.caption("Cada burbuja es una línea; su tamaño es lo que tarda cada reparación. Las líneas punteadas marcan el "
                "promedio: arriba a la derecha están las líneas que fallan más y pierden más horas.")
 
@@ -701,7 +733,7 @@ with tabs[4]:
     fig.add_scatter(x=comp["Proceso"], y=comp["Últimos 12 m"], name="Fallas reales últimos 12 m", mode="markers",
                     marker=dict(symbol="diamond", size=12, color=AMBAR))
     fig.update_layout(yaxis_title="Fallas")
-    c2.plotly_chart(estilo(fig, 430, f"Fallas esperadas en {horizonte} meses frente al último año"), width="stretch")
+    c2.plotly_chart(estilo(fig, 430, f"Fallas esperadas en {horizonte} meses frente al último año"), width="stretch", theme=None, config=CONFIG_GRAF)
     c2.caption("La barra es el pronóstico y la línea vertical su rango probable; el rombo ámbar es lo ocurrido "
                "en los últimos 12 meses (comparable con horizonte de 12 meses).")
 
@@ -719,6 +751,7 @@ with tabs[4]:
 with tabs[5]:
     st.markdown("Para saber si puede confiar en el pronóstico, se repitió el ejercicio **como si estuviéramos hace un año**: "
                 "el modelo solo vio los datos anteriores y se comparó su pronóstico con lo que realmente pasó.")
+    bt = None
     try:
         bt = validar(unidad, CORTE, cfg)
     except ValueError as e:
@@ -744,7 +777,7 @@ with tabs[5]:
                         line=dict(color=AMBAR, width=2), marker=dict(size=10, symbol="diamond"),
                         hovertemplate="Real: %{y:.0f}<extra></extra>")
         fig.update_layout(hovermode="x unified", yaxis_title="Fallas por mes")
-        st.plotly_chart(estilo(fig, 400, "Pronóstico hecho «hace un año» frente a la realidad"), width="stretch")
+        st.plotly_chart(estilo(fig, 400, "Pronóstico hecho «hace un año» frente a la realidad"), width="stretch", theme=None, config=CONFIG_GRAF)
         como_leer("Si los rombos ámbar (realidad) caen casi siempre dentro de la franja azul, el modelo describe bien "
                   "la variabilidad. Que algunos meses queden fuera es normal (se espera 2 de cada 10). Lo importante "
                   "para planear es que el total anual pronosticado se parezca al real.")
@@ -767,7 +800,7 @@ with tabs[6]:
             fig.add_scatter(x=t, y=a.dist.sf(t), name=a.nombre, line=dict(color=COLOR_DIST[a.nombre], width=2))
         fig.update_layout(xaxis=dict(title="Días desde la última falla", range=[0, t[-1]]),
                           yaxis=dict(title="Probabilidad de seguir sin fallar", tickformat=".0%"), hovermode="x unified")
-        c1.plotly_chart(estilo(fig, 380, "¿Qué probabilidad hay de seguir operando sin fallar?"), width="stretch")
+        c1.plotly_chart(estilo(fig, 380, "¿Qué probabilidad hay de seguir operando sin fallar?"), width="stretch", theme=None, config=CONFIG_GRAF)
         c1.caption("Curva de confiabilidad R(t). Ejemplo: si en el día 2 marca 40 %, hay 40 % de probabilidad de "
                    "pasar 2 días seguidos sin ninguna falla. Las curvas de colores son modelos; la gris, los datos.")
 
@@ -780,7 +813,7 @@ with tabs[6]:
                           yaxis=dict(title="Fallas por día", type="log",
                                      tickvals=[0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20],
                                      ticktext=["0,01", "0,02", "0,05", "0,1", "0,2", "0,5", "1", "2", "5", "10", "20"]))
-        c2.plotly_chart(estilo(fig, 380, "¿El riesgo sube o baja con el tiempo?"), width="stretch")
+        c2.plotly_chart(estilo(fig, 380, "¿El riesgo sube o baja con el tiempo?"), width="stretch", theme=None, config=CONFIG_GRAF)
         c2.caption("Tasa de falla h(t). Si la curva baja, el riesgo es mayor justo después de una falla (fallas "
                    "repetidas); si es plana, las fallas son al azar; si sube, hay desgaste.")
 
@@ -809,10 +842,50 @@ with tabs[6]:
                             line=dict(color=ROJO, width=2))
             fig.update_layout(xaxis_title="ln(tiempo entre fallas)", yaxis_title="ln(−ln(1−F))")
             st.plotly_chart(estilo(fig, 380, "Papel Weibull: si los puntos siguen la recta, el modelo Weibull es adecuado"),
-                            width="stretch")
+                            width="stretch", theme=None, config=CONFIG_GRAF)
 
-# 8. Glosario y método
+# 8. Informe PDF
 with tabs[7]:
+    seccion("Informe ejecutivo en PDF", "Elija qué incluir; el informe usa la línea, filtros y ajustes seleccionados")
+    i1, i2 = st.columns([1.2, 1])
+    with i1:
+        elegidas = st.pills("Secciones del informe", options=list(ip.SECCIONES), format_func=ip.SECCIONES.get,
+                            selection_mode="multi", default=list(ip.SECCIONES), key="secciones_pdf")
+        st.caption("La portada con el resumen ejecutivo siempre se incluye.")
+    with i2:
+        autor = st.text_input("Elaborado por", placeholder="Nombre y cargo", key="autor_pdf")
+        notas = st.text_area("Notas o conclusiones del responsable (opcional)", height=96, key="notas_pdf",
+                             placeholder="Ej.: se recomienda reforzar el preventivo del horno de fuego directo…")
+    firma = (proceso, tuple(causas), tuple(equipos), horizonte, str(desde), metodo, distribucion, n_sim, confianza,
+             meta_mes, presupuesto, meta_total, ventana, tuple(elegidas or []), autor, notas)
+    if st.button("Generar informe PDF", type="primary", icon=":material/picture_as_pdf:"):
+        with st.spinner("Armando el informe con gráficos y tablas…"):
+            contexto = dict(
+                an=an, sim=sim, lo=LO, hi=HI, confianza=confianza, horizonte=horizonte, n_sim=n_sim, corte=CORTE,
+                nombre=nombre, metodo=mf.METODOS[metodo], tono=tono, etiqueta=etiqueta, resumen=texto,
+                autor=autor, notas=notas, rq=rq, ventana=ventana, unidad=unidad, bt=bt, comp=comp,
+                metas=dict(meta_mes=meta_mes, presupuesto=presupuesto, meta_total=meta_total),
+                lectura_fallas=nv.lectura_trayectorias(sim.meses, sim.fallas, an.mensual, LO, HI, confianza, "fallas",
+                                                       n_sim, min(120, n_sim), an.mes_en_curso),
+                lectura_horas=nv.lectura_trayectorias(sim.meses, sim.horas, an.mensual.rename(columns={"horas": "h"}),
+                                                      LO, HI, confianza, "h", n_sim, 120, an.mes_en_curso, resumida=True),
+                lectura_equipos=nv.lectura_equipos(rq, ventana, n80), lectura_causas=nv.lectura_causas(unidad),
+                lectura_metas=(tono_meta, texto_meta),
+                lectura_validacion=nv.lectura_validacion(bt) if bt is not None else None,
+                lectura_comparativo=nv.lectura_comparativo(comp),
+            )
+            st.session_state["pdf"] = (firma, ip.generar(contexto, list(elegidas or [])))
+    guardado = st.session_state.get("pdf")
+    if guardado and guardado[0] == firma:
+        st.success(f"Informe listo ({num(len(guardado[1]) / 1024)} KB).", icon=":material/task_alt:")
+        st.download_button("Descargar informe PDF", guardado[1], type="primary", icon=":material/download:",
+                           file_name=f"informe_fallas_{proceso.replace(' ', '_')}_{CORTE:%Y%m%d}.pdf",
+                           mime="application/pdf")
+    elif guardado:
+        st.info("Cambió la selección o los ajustes: genere el informe de nuevo para actualizarlo.", icon=":material/refresh:")
+
+# 9. Glosario y método
+with tabs[8]:
     st.markdown("""
 #### Glosario
 | Término | Qué significa | Cómo usarlo |

@@ -2,5 +2,5 @@
 # Arma la versión web estática (stlite) en la carpeta public/
 set -e
 rm -rf public && mkdir -p public
-cp web/index.html app.py motor_fallas.py narrativa.py Datos_Pronostico_Fallas.xlsx public/
+cp web/index.html app.py motor_fallas.py narrativa.py informe_pdf.py Datos_Pronostico_Fallas.xlsx public/
 cp .streamlit/config.toml public/streamlit_config.toml

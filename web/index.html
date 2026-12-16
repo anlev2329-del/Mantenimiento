@@ -117,13 +117,14 @@
     import { mount } from "https://cdn.jsdelivr.net/npm/@stlite/browser@1.14.0/build/stlite.js";
 
     mount({
-      requirements: ["plotly", "scipy", "openpyxl"],
+      requirements: ["plotly", "scipy", "openpyxl", "matplotlib", "fpdf2"],
       entrypoint: "app.py",
       disableProgressToasts: true,
       files: {
         "app.py": { url: "./app.py" },
         "motor_fallas.py": { url: "./motor_fallas.py" },
         "narrativa.py": { url: "./narrativa.py" },
+        "informe_pdf.py": { url: "./informe_pdf.py" },
         "Datos_Pronostico_Fallas.xlsx": { url: "./Datos_Pronostico_Fallas.xlsx" },
         ".streamlit/config.toml": { url: "./streamlit_config.toml" },
       },
