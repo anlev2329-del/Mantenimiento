@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Pronóstico de fallas · Monte Carlo</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@stlite/browser@1.14.0/build/stlite.css" />
+  <style>
+    body {margin: 0; background: #e6ebf1; font-family: Inter, Arial, sans-serif;}
+    #carga {position: fixed; inset: 0; display: grid; place-items: center; color: #1d2d3e; z-index: -1;}
+    #carga div {text-align: center} #carga b {display: block; font-size: 1.2rem; margin-bottom: 6px}
+  </style>
+</head>
+<body>
+  <div id="carga"><div><b>Pronóstico de fallas</b>Cargando el motor de simulación (la primera vez tarda 1–2 minutos)…</div></div>
+  <div id="root"></div>
+  <script type="module">
+    import { mount } from "https://cdn.jsdelivr.net/npm/@stlite/browser@1.14.0/build/stlite.js";
+    mount({
+      requirements: ["plotly", "scipy", "openpyxl"],
+      entrypoint: "app.py",
+      files: {
+        "app.py": { url: "./app.py" },
+        "motor_fallas.py": { url: "./motor_fallas.py" },
+        "narrativa.py": { url: "./narrativa.py" },
+        "Datos_Pronostico_Fallas.xlsx": { url: "./Datos_Pronostico_Fallas.xlsx" },
+        ".streamlit/config.toml": { url: "./streamlit_config.toml" },
+      },
+    }, document.getElementById("root"));
+  </script>
+</body>
+</html>

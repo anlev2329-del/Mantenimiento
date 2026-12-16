@@ -1,0 +1,6 @@
+{
+  "framework": null,
+  "installCommand": "echo sin dependencias",
+  "buildCommand": "sh build_web.sh",
+  "outputDirectory": "public"
+}
