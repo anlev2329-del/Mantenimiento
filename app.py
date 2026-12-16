@@ -27,126 +27,92 @@ st.set_page_config(
 )
 
 ARCHIVO_DEFECTO = Path(__file__).parent / "Datos_Pronostico_Fallas.xlsx"
-NAVY, AZUL, TEAL, VIOLETA = "#e8ecff", "#3b82f6", "#22d3ee", "#8b5cf6"   # NAVY = tinta clara sobre fondo oscuro
-AMBAR, ROJO, VERDE, GRIS, ROSA = "#fbbf24", "#f43f5e", "#34d399", "#94a3b8", "#e879f9"
-FONDO = "#0b1226"
-SECUENCIA = [TEAL, VIOLETA, ROSA, AMBAR, ROJO, VERDE, AZUL, GRIS]
-COLOR_DIST = {"Weibull": TEAL, "Gamma": VERDE, "Lognormal": ROSA, "Exponencial": AMBAR}
+NAVY, AZUL, TEAL, VIOLETA = "#1d2d3e", "#0a6ed1", "#1b9aaa", "#6c5fc7"
+AMBAR, ROJO, VERDE, GRIS, ROSA = "#e8a33d", "#c0392b", "#3a8f5c", "#7a8794", "#a05ca8"
+FONDO = "#f3f6f9"   # superficie de las tarjetas
+SECUENCIA = [AZUL, NAVY, TEAL, AMBAR, ROJO, VERDE, VIOLETA, GRIS]
+COLOR_DIST = {"Weibull": AZUL, "Gamma": VERDE, "Lognormal": VIOLETA, "Exponencial": AMBAR}
 TONO_COLOR = {"success": VERDE, "warning": AMBAR, "error": ROJO, "info": AZUL}
 PLANTA = "Planta completa"
-FUENTE = "Barlow, 'Segoe UI', sans-serif"
-FUENTE_TITULO = "'Barlow Condensed', Barlow, sans-serif"
+FUENTE = "Inter, 'Segoe UI', Arial, sans-serif"
+FUENTE_TITULO = FUENTE
 
 st.markdown(
     """
     <style>
     /* ---------- Estructura y cromo ---------- */
-    .block-container {padding-top: 1.2rem; padding-bottom: 4rem; max-width: 1440px;}
+    .block-container {padding-top: 1rem; padding-bottom: 4rem; max-width: 1440px;}
     [data-testid="stAppDeployButton"], [data-testid="stMainMenu"], #MainMenu,
     [data-testid="stDecoration"], [data-testid="stStatusWidget"] {display: none !important;}
-    header[data-testid="stHeader"] {background: transparent; height: 2.6rem;}
-    .stApp {background:
-        radial-gradient(900px 500px at 90% -10%, rgba(139,92,246,.22), transparent 60%),
-        radial-gradient(800px 500px at 10% 0%, rgba(34,211,238,.12), transparent 60%),
-        radial-gradient(900px 600px at 50% 110%, rgba(232,121,249,.10), transparent 60%),
-        #070b1a; background-attachment: fixed;}
-    .stApp:before {content: ""; position: fixed; inset: 0; pointer-events: none; opacity: .35;
-        background-image: linear-gradient(rgba(148,163,255,.05) 1px, transparent 1px),
-                          linear-gradient(90deg, rgba(148,163,255,.05) 1px, transparent 1px);
-        background-size: 44px 44px; mask-image: radial-gradient(ellipse at 50% 0%, #000 30%, transparent 75%);}
+    header[data-testid="stHeader"] {background: transparent; height: 2.4rem;}
+    .stApp {background: #e6ebf1;}
 
-    /* ---------- Hero ---------- */
-    .hero {position: relative; overflow: hidden; border-radius: 20px; padding: 28px 32px 24px; color: #fff;
-           background: linear-gradient(125deg, #1e1b4b 0%, #4c1d95 45%, #0e7490 100%);
-           border: 1px solid rgba(167,139,250,.35);
-           box-shadow: 0 0 0 1px rgba(34,211,238,.08), 0 20px 60px -20px rgba(139,92,246,.65); margin-bottom: 18px;}
-    .hero:before {content: ""; position: absolute; width: 420px; height: 420px; right: -120px; top: -200px; border-radius: 50%;
-                  background: radial-gradient(circle, rgba(34,211,238,.55), transparent 65%); filter: blur(10px);}
-    .hero:after {content: ""; position: absolute; width: 360px; height: 360px; left: 35%; bottom: -260px; border-radius: 50%;
-                 background: radial-gradient(circle, rgba(232,121,249,.45), transparent 65%); filter: blur(10px);}
-    .hero > * {position: relative; z-index: 1;}
-    .hero .eyebrow {font-size: .74rem; letter-spacing: .22em; text-transform: uppercase; color: #a5f3fc; font-weight: 700;}
-    .hero .titulo {font-family: 'Barlow Condensed', sans-serif; font-size: 2.6rem; font-weight: 700; line-height: 1.05;
-                   margin: 6px 0 8px; background: linear-gradient(90deg, #ffffff 0%, #c4b5fd 60%, #67e8f9 100%);
-                   -webkit-background-clip: text; background-clip: text; color: transparent;}
-    .hero .sub {color: #d8d4fe; font-size: .98rem; max-width: 900px;}
-    .hero .chips {display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px;}
-    .chip {font-size: .8rem; padding: 5px 12px; border-radius: 999px; background: rgba(255,255,255,.08);
-           border: 1px solid rgba(255,255,255,.16); color: #e0e7ff; white-space: nowrap; backdrop-filter: blur(6px);}
-    .chip b {color: #fff;}
-    .estado {display: inline-flex; align-items: center; gap: 6px; padding: 5px 13px; border-radius: 999px;
-             font-weight: 700; font-size: .78rem; letter-spacing: .08em; text-transform: uppercase; color: #fff;
-             box-shadow: 0 0 18px -2px currentColor;}
+    /* ---------- Barra de encabezado ---------- */
+    .hero {border-radius: 8px; overflow: hidden; margin-bottom: 14px; background: #1d2d3e; color: #fff;
+           border-bottom: 3px solid #0a6ed1; box-shadow: 0 2px 6px rgba(29,45,62,.18);}
+    .hero .cuerpo {padding: 20px 26px 16px;}
+    .hero .eyebrow {font-size: .72rem; letter-spacing: .14em; text-transform: uppercase; color: #9fb4c9; font-weight: 600;}
+    .hero .titulo {font-size: 1.75rem; font-weight: 600; line-height: 1.2; margin: 4px 0 4px; color: #fff;}
+    .hero .sub {color: #c3cfdb; font-size: .9rem; max-width: 980px;}
+    .hero .chips {display: flex; flex-wrap: wrap; background: #24374b; border-top: 1px solid #33485f;}
+    .chip {font-size: .78rem; padding: 9px 18px; color: #9fb4c9; border-right: 1px solid #33485f; white-space: nowrap;}
+    .chip b {color: #fff; font-weight: 600; margin-left: 4px;}
+    .estado {display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 4px; font-weight: 600;
+             font-size: .74rem; letter-spacing: .04em; text-transform: uppercase; color: #fff; align-self: center;
+             margin-left: auto; margin-right: 18px;}
 
-    /* ---------- Tarjetas de vidrio ---------- */
+    /* ---------- Tarjetas ---------- */
     .st-key-resumen, [data-testid="stPlotlyChart"], .stMain [data-testid="stMetric"] {
-        background: linear-gradient(180deg, rgba(30,41,82,.55), rgba(15,22,48,.55)) !important;
-        border: 1px solid rgba(129,140,248,.18) !important; border-radius: 18px;
-        box-shadow: inset 0 1px 0 rgba(255,255,255,.05), 0 18px 40px -24px rgba(0,0,0,.9);
-        backdrop-filter: blur(12px);}
-    [data-testid="stPlotlyChart"] {padding: 8px 0 2px; box-sizing: border-box; overflow: hidden;}
-    [data-testid="stDataFrame"] {border-radius: 14px; overflow: hidden; border: 1px solid rgba(129,140,248,.18);}
-    [data-testid="stExpander"] details {background: rgba(17,26,54,.55); border-radius: 14px; border-color: rgba(129,140,248,.18);}
-    .stMain [data-testid="stAlert"] {border-radius: 14px; border-left: 4px solid currentColor; backdrop-filter: blur(8px);}
+        background: #f3f6f9 !important; border: 1px solid #c8d1dc !important; border-radius: 8px;
+        box-shadow: 0 1px 2px rgba(29,45,62,.08);}
+    [data-testid="stPlotlyChart"] {padding: 6px 0 2px; box-sizing: border-box; overflow: hidden;}
+    [data-testid="stDataFrame"] {border-radius: 8px; overflow: hidden; border: 1px solid #c8d1dc;}
+    [data-testid="stExpander"] details {background: #eef2f6; border-radius: 8px; border-color: #c8d1dc;}
+    [data-testid="stSidebar"] [data-testid="stExpander"] details {background: transparent; border-color: #364c63;}
+    .stMain [data-testid="stAlert"] {border-radius: 6px; border-left: 4px solid currentColor;}
 
     /* ---------- KPI ---------- */
-    .stMain [data-testid="stMetric"] {position: relative; padding: 16px 18px 10px; overflow: hidden;}
-    .stMain [data-testid="stMetric"]:before {content: ""; position: absolute; left: 0; right: 0; top: 0; height: 3px;
-        background: linear-gradient(90deg, #22d3ee, #8b5cf6, #e879f9);}
-    .stMain [data-testid="stMetric"]:after {content: ""; position: absolute; right: -40px; top: -40px; width: 120px; height: 120px;
-        border-radius: 50%; background: radial-gradient(circle, rgba(34,211,238,.18), transparent 70%);}
-    [data-testid="stMetricLabel"] p {font-size: .88rem; font-weight: 700; color: #a5b4fc;}
-    [data-testid="stMetricValue"] {font-family: 'Barlow Condensed', sans-serif; font-variant-numeric: tabular-nums;
-        font-size: 2.4rem; font-weight: 700;}
-    [data-testid="stMetricValue"] > div {background: linear-gradient(90deg, #ffffff, #a5f3fc);
-        -webkit-background-clip: text; background-clip: text; color: transparent;}
-    [data-testid="stMetricDelta"] {font-size: .82rem; color: #94a3b8;}
-    [data-testid="stMetricChart"] path.background {fill: transparent !important; stroke: none !important;}
-    [data-testid="stMetricChart"] path[fill="#A9A5A0"] {fill: #22d3ee; filter: drop-shadow(0 0 3px rgba(34,211,238,.7));}
-    [data-testid="stMetricChart"] path[stroke="#A9A5A0"] {stroke: #a78bfa;}
-    [data-testid="stMetricChart"] path[fill="#2C2925"] {fill: rgba(167,139,250,.18);}
-    [data-testid="stMetricChart"] path[fill="transparent"][stroke="#A9A5A0"] {stroke: transparent;}
+    .stMain [data-testid="stMetric"] {padding: 14px 16px 10px; border-left: 4px solid #0a6ed1 !important;}
+    [data-testid="stMetricLabel"] p {font-size: .8rem; font-weight: 600; color: #556b82; letter-spacing: .02em;}
+    [data-testid="stMetricValue"] {font-variant-numeric: tabular-nums; font-size: 1.85rem; font-weight: 600; color: #1d2d3e;}
+    [data-testid="stMetricDelta"] {font-size: .78rem;}
+    [data-testid="stMetricChart"] path[fill="#6B7280"] {fill: #0a6ed1; opacity: .85;}
+    [data-testid="stMetricChart"] path[stroke="#6B7280"]:not([fill="transparent"]) {stroke: #0a6ed1; stroke-width: 1.6;}
+    [data-testid="stMetricChart"] path[fill="transparent"][stroke="#6B7280"] {stroke: transparent;}
+    [data-testid="stMetricChart"] path[fill="#F5F4F2"] {fill: rgba(10,110,209,.12);}
     [data-testid="stMetricChart"] svg {background-color: transparent !important;}
 
     /* ---------- Secciones ---------- */
-    .sec {margin: 20px 0 6px; padding-left: 14px; position: relative;}
-    .sec:before {content: ""; position: absolute; left: 0; top: 2px; bottom: 2px; width: 4px; border-radius: 4px;
-        background: linear-gradient(180deg, #22d3ee, #8b5cf6); box-shadow: 0 0 12px rgba(34,211,238,.7);}
-    .sec-t {font-family: 'Barlow Condensed', sans-serif; font-size: 1.5rem; font-weight: 700; color: #f8fafc; line-height: 1.15;}
-    .sec-s {font-size: .9rem; color: #94a3b8; margin-top: 2px;}
-    .leyenda {display: flex; flex-wrap: wrap; gap: 14px; font-size: .84rem; color: #a5b4fc; margin: 4px 0 8px;}
+    .sec {margin: 18px 0 6px; padding-left: 10px; border-left: 3px solid #0a6ed1;}
+    .sec-t {font-size: 1.12rem; font-weight: 600; color: #1d2d3e; line-height: 1.25;}
+    .sec-s {font-size: .84rem; color: #556b82; margin-top: 1px;}
+    .leyenda {display: flex; flex-wrap: wrap; gap: 16px; font-size: .8rem; color: #556b82; margin: 4px 0 8px;}
     .leyenda span {display: inline-flex; align-items: center; gap: 6px;}
-    .sw {display: inline-block; width: 22px; height: 4px; border-radius: 2px;}
+    .sw {display: inline-block; width: 22px; height: 4px; border-radius: 1px;}
 
-    /* ---------- Pestañas tipo píldora ---------- */
-    .stTabs [role="tablist"] {gap: 4px; padding: 6px; border-radius: 16px; flex-wrap: wrap;
-        background: rgba(17,26,54,.7); border: 1px solid rgba(129,140,248,.18); backdrop-filter: blur(10px);}
+    /* ---------- Pestañas ---------- */
+    .stTabs [role="tablist"] {gap: 0; background: #f3f6f9; border: 1px solid #c8d1dc; border-radius: 8px;
+        padding: 0 6px; flex-wrap: wrap; box-shadow: 0 1px 2px rgba(29,45,62,.08);}
     .stTabs [role="tablist"] > :not([data-testid="stTab"]) {display: none;}
-    .stTabs [data-testid="stTab"] {height: 38px; padding: 0 10px; border-radius: 11px; background: transparent;
-        border: none !important; transition: all .15s ease;}
-    .stTabs [data-testid="stTab"]:hover {background: rgba(129,140,248,.14);}
-    .stTabs [data-testid="stTab"] p {font-size: .86rem; font-weight: 600; color: #a5b4fc;}
-    .stTabs [data-testid="stTab"][data-selected="true"] {background: linear-gradient(90deg, #0891b2, #7c3aed);
-        box-shadow: 0 6px 20px -6px rgba(124,58,237,.8);}
+    .stTabs [data-testid="stTab"] {height: 44px; padding: 0 12px; background: transparent; border-radius: 0;
+        border: none !important; border-bottom: 3px solid transparent !important;}
+    .stTabs [data-testid="stTab"]:hover {background: #e6ebf1;}
+    .stTabs [data-testid="stTab"] p {font-size: .84rem; font-weight: 500; color: #556b82;}
+    .stTabs [data-testid="stTab"][data-selected="true"] {border-bottom-color: #0a6ed1 !important;}
     .stTabs [data-testid="stTab"][data-selected="true"] p,
-    .stTabs [data-testid="stTab"][data-selected="true"] span {color: #fff !important;}
-    .stTabs [role="tabpanel"] {padding-top: 14px;}
+    .stTabs [data-testid="stTab"][data-selected="true"] span {color: #0a6ed1 !important; font-weight: 600;}
+    .stTabs [role="tabpanel"] {padding-top: 12px;}
 
     /* ---------- Barra lateral ---------- */
-    [data-testid="stSidebar"] {border-right: 1px solid #1f2a4d;
-        background: radial-gradient(400px 300px at 0% 0%, rgba(139,92,246,.18), transparent 70%), #050816 !important;}
-    .marca {display: flex; align-items: center; gap: 12px; padding: 4px 0 14px; border-bottom: 1px solid #1f2a4d;
+    .marca {display: flex; align-items: center; gap: 12px; padding: 2px 0 14px; border-bottom: 1px solid #364c63;
             margin-bottom: 8px;}
-    .marca .logo {width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; font-size: 1.3rem;
-                  background: linear-gradient(135deg, #22d3ee, #8b5cf6 60%, #e879f9); color: #fff; font-weight: 800;
-                  font-family: 'Barlow Condensed', sans-serif; box-shadow: 0 0 24px -4px rgba(139,92,246,.9);}
-    .marca .n1 {font-family: 'Barlow Condensed', sans-serif; font-size: 1.3rem; font-weight: 700; color: #fff; line-height: 1;}
-    .marca .n2 {font-size: .72rem; color: #818cf8; letter-spacing: .12em; text-transform: uppercase;}
-    .paso {display: flex; align-items: center; gap: 10px; margin: 16px 0 4px; font-weight: 700; color: #fff; font-size: .95rem;}
-    .paso span {width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: .8rem; color: #fff;
-                background: linear-gradient(135deg, #22d3ee, #8b5cf6); box-shadow: 0 0 12px rgba(34,211,238,.6);}
-    [data-testid="stSidebar"] [data-testid="stDownloadButton"] button {border: none;
-        background: linear-gradient(90deg, #06b6d4, #7c3aed); box-shadow: 0 8px 24px -8px rgba(124,58,237,.9);}
+    .marca .logo {width: 38px; height: 38px; border-radius: 6px; display: grid; place-items: center; font-size: .95rem;
+                  background: #0a6ed1; color: #fff; font-weight: 700;}
+    .marca .n1 {font-size: 1.02rem; font-weight: 600; color: #fff; line-height: 1.1;}
+    .marca .n2 {font-size: .7rem; color: #9fb4c9; letter-spacing: .06em; text-transform: uppercase; margin-top: 2px;}
+    .paso {display: flex; align-items: center; gap: 9px; margin: 16px 0 4px; font-weight: 600; color: #fff; font-size: .88rem;}
+    .paso span {width: 22px; height: 22px; border-radius: 4px; background: #0a6ed1; display: grid; place-items: center;
+                font-size: .75rem; color: #fff;}
     </style>
     """,
     unsafe_allow_html=True,
@@ -164,18 +130,18 @@ def estilo(fig: go.Figure, alto: int = 400, titulo: str | None = None) -> go.Fig
     fig.update_layout(
         height=alto,
         title=dict(text=f"<b>{titulo}</b>", x=0.01, xanchor="left",
-                   font=dict(size=17, family=FUENTE_TITULO, color=NAVY)) if titulo else None,
+                   font=dict(size=14.5, family=FUENTE_TITULO, color=NAVY)) if titulo else None,
         margin=dict(l=16, r=20, t=56 if titulo else 20, b=10),
-        font=dict(family=FUENTE, size=12.5, color="#a5b4fc"),
+        font=dict(family=FUENTE, size=12, color="#3d5166"),
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
         legend=dict(orientation="h", yanchor="top", y=-0.14, x=0, font=dict(size=12), bgcolor="rgba(0,0,0,0)"),
-        hoverlabel=dict(namelength=-1, bgcolor="#111a36", bordercolor="#4f46e5", font=dict(family=FUENTE, color="#f1f5ff")),
+        hoverlabel=dict(namelength=-1, bgcolor="#1d2d3e", bordercolor="#1d2d3e", font=dict(family=FUENTE, color="#ffffff", size=12)),
         separators=",.",
     )
-    fig.update_xaxes(gridcolor="rgba(148,163,255,0.12)", griddash="dot", linecolor="#2a3766", zeroline=False,
-                     title_font=dict(size=12, color="#94a3b8"), ticks="")
-    fig.update_yaxes(gridcolor="rgba(148,163,255,0.12)", griddash="dot", linecolor="#2a3766", zeroline=False,
-                     title_font=dict(size=12, color="#94a3b8"), ticks="")
+    fig.update_xaxes(gridcolor="rgba(29,45,62,0.10)", griddash="dot", linecolor="#9aa9b9", zeroline=False,
+                     title_font=dict(size=11.5, color="#556b82"), ticks="")
+    fig.update_yaxes(gridcolor="rgba(29,45,62,0.10)", griddash="dot", linecolor="#9aa9b9", zeroline=False,
+                     title_font=dict(size=11.5, color="#556b82"), ticks="")
     return fig
 
 
@@ -332,11 +298,11 @@ chips = [
     ("Datos al", f"{CORTE:%d/%m/%Y}"),
 ]
 st.markdown(
-    f"<div class='hero'><div class='eyebrow'>Pronóstico de fallas por simulación Monte Carlo</div>"
+    f"<div class='hero'><div class='cuerpo'><div class='eyebrow'>Pronóstico de fallas · simulación Monte Carlo</div>"
     f"<div class='titulo'>{nombre}</div>"
     f"<div class='sub'>Cuántas fallas y horas de parada esperar, qué equipos atender primero y con qué probabilidad "
-    f"se cumplen las metas, a partir de {num(n_sim)} futuros simulados con el historial real.</div>"
-    f"<div class='chips'>{''.join(f'<span class=chip>{k}: <b>{v}</b></span>' for k, v in chips)}"
+    f"se cumplen las metas, a partir de {num(n_sim)} futuros simulados con el historial real.</div></div>"
+    f"<div class='chips'>{''.join(f'<span class=chip>{k}<b>{v}</b></span>' for k, v in chips)}"
     f"<span class='estado' style='background:{TONO_COLOR[tono]}'>Tendencia: {etiqueta}</span></div></div>",
     unsafe_allow_html=True)
 
@@ -379,7 +345,7 @@ k[4].metric("Disponibilidad", pct(an.disponibilidad, 1), "Operando sin fallas", 
 
 # ── Gráficos reutilizables ─────────────────────────────────────────────────
 
-ESCALA_ESCENARIOS = [[0, "#f43f5e"], [0.28, "#e879f9"], [0.52, "#8b5cf6"], [0.76, "#3b82f6"], [1, "#22d3ee"]]
+ESCALA_ESCENARIOS = [[0, "#c0392b"], [0.3, "#a05ca8"], [0.55, "#5b6fd6"], [0.8, "#2f8fd0"], [1, "#1b9aaa"]]
 MES_CORTO = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"]
 N_LINEAS = 150
 
@@ -406,7 +372,7 @@ def trayectorias(col: str, matriz: np.ndarray, titulo: str, unidad: str) -> go.F
 
     fig = make_subplots(rows=1, cols=2, shared_yaxes=True, column_widths=[0.85, 0.15], horizontal_spacing=0.012)
     fin_x = meses[-1] + pd.Timedelta(days=15)
-    fig.add_vrect(x0=ancla_x, x1=fin_x, fillcolor=rgba(VIOLETA, 0.10), line_width=0, layer="below", row=1, col=1)
+    fig.add_vrect(x0=ancla_x, x1=fin_x, fillcolor=rgba(AZUL, 0.07), line_width=0, layer="below", row=1, col=1)
     fig.add_annotation(x=ancla_x, y=1, xref="x", yref="paper", xanchor="left", yanchor="top", showarrow=False,
                        text=f"<b>Proyección {etiqueta_mes(meses[0])} – {etiqueta_mes(meses[-1])}</b>",
                        font=dict(color=NAVY, size=13), xshift=8, yshift=-4)
@@ -416,18 +382,18 @@ def trayectorias(col: str, matriz: np.ndarray, titulo: str, unidad: str) -> go.F
                         opacity=0.45, showlegend=False, row=1, col=1,
                         hovertemplate=(f"Escenario del percentil {r * 100:.0f}<br>%{{x|%m/%Y}}: %{{y:,.0f}} {unidad}"
                                        f"<br>Total del período: {num(total[i])} {unidad}<extra></extra>"))
-    fig.add_scatter(x=hist.index, y=hist[col], mode="lines", line=dict(color=AMBAR, width=3.5), name="Real",
+    fig.add_scatter(x=hist.index, y=hist[col], mode="lines", line=dict(color=NAVY, width=3), name="Real",
                     hovertemplate=f"Real %{{x|%m/%Y}}: %{{y:,.0f}} {unidad}<extra></extra>", row=1, col=1)
     if an.mes_en_curso:
         m = an.mes_en_curso
         fig.add_scatter(x=[m["mes"]], y=[m[col]], mode="markers", name="Mes en curso (hasta hoy)",
-                        marker=dict(color=FONDO, size=11, line=dict(color=AMBAR, width=2.5), symbol="diamond"),
+                        marker=dict(color=FONDO, size=10, line=dict(color=NAVY, width=2), symbol="diamond"),
                         hovertemplate=(f"Registrado hasta el {m['corte']:%d/%m}: %{{y:,.0f}} {unidad}<extra></extra>"),
                         row=1, col=1)
     media = matriz.mean(0)
     fig.add_scatter(x=x_tray, y=[ancla_y, *media], mode="lines+markers", name="Pronóstico para planear (media)",
-                    line=dict(color="#ffffff", width=2.5, dash="dash"),
-                    marker=dict(color=FONDO, size=8, line=dict(color="#ffffff", width=2)),
+                    line=dict(color="#111111", width=2.5, dash="dash"),
+                    marker=dict(color=FONDO, size=8, line=dict(color="#111111", width=2)),
                     hovertemplate=f"Media %{{x|%m/%Y}}: %{{y:,.1f}} {unidad}<extra></extra>", row=1, col=1)
 
     ultimo = matriz[:, -1]
@@ -475,8 +441,8 @@ def leyenda_trayectorias() -> None:
     items = [
         (f"background:linear-gradient(90deg,{ESCALA_ESCENARIOS[0][1]},{ESCALA_ESCENARIOS[2][1]},{ESCALA_ESCENARIOS[-1][1]})",
          "Escenarios: rojo = bajos · morado = típicos · verde‑azul = altos"),
-        (f"background:{AMBAR};height:4px", "Real"),
-        ("background:repeating-linear-gradient(90deg,#fff 0 6px,transparent 6px 10px)", "Pronóstico para planear (media)"),
+        (f"background:{NAVY};height:4px", "Real"),
+        ("background:repeating-linear-gradient(90deg,#111 0 6px,transparent 6px 10px)", "Pronóstico para planear (media)"),
         (f"background:{rgba(AZUL, .18)};height:12px", "Zona proyectada"),
     ]
     st.markdown("<div class='leyenda'>" + "".join(f"<span><i class='sw' style='{e}'></i>{t}</span>" for e, t in items)
@@ -524,8 +490,8 @@ with tabs[0]:
         f"posibles a partir del historial y aquí se dibujan {min(N_LINEAS, n_sim)}, escogidos para representar todo el rango.\n"
         "- **Color de cada línea**: según cuántas fallas acumula ese escenario en todo el período. Verde‑azul = años con "
         "muchas fallas; morado = años típicos; rojo = años con pocas fallas.\n"
-        "- **Línea blanca punteada con círculos**: el promedio de todos los escenarios. Es la cifra para presupuestar y planear.\n"
-        "- **Línea ámbar gruesa**: lo que realmente ocurrió. Todas las simulaciones parten del último mes real.\n"
+        "- **Línea negra punteada con círculos**: el promedio de todos los escenarios. Es la cifra para presupuestar y planear.\n"
+        "- **Línea azul oscura**: lo que realmente ocurrió. Todas las simulaciones parten del último mes real.\n"
         "- **Panel derecho**: cuántos escenarios terminan en cada valor en el último mes. La campana alta indica el "
         f"resultado más probable; entre las líneas P{LO} y P{HI} quedan {confianza // 10} de cada 10 escenarios.\n"
         "- Que una línea suba mucho un mes no es una predicción de ese mes: es un futuro posible entre miles.")
@@ -615,7 +581,7 @@ with tabs[2]:
     piv = piv.reindex(columns=range(1, 13), fill_value=0)
     meses_es = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"]
     fig = px.imshow(piv.values, x=meses_es, y=[str(a) for a in piv.index], text_auto=True, aspect="auto",
-                    color_continuous_scale=[[0, "#111a36"], [0.5, "#7c3aed"], [1, "#22d3ee"]], labels=dict(color="Fallas"))
+                    color_continuous_scale=[[0, "#eef3f8"], [0.5, "#6fa8dc"], [1, "#0b4f94"]], labels=dict(color="Fallas"))
     fig.update_traces(hovertemplate="%{y} %{x}: %{z} fallas<extra></extra>")
     c2.plotly_chart(estilo(fig, 300, "¿Hay meses del año con más fallas?"), width="stretch")
     c2.caption("Cada celda es el número de fallas de ese mes. Columnas oscuras repetidas año tras año indican estacionalidad.")
@@ -629,6 +595,7 @@ with tabs[2]:
     tendencia = unidad.set_index("inicio").groupby("causa").resample("QS").size().unstack(0).fillna(0)
     fig = px.area(tendencia, color_discrete_sequence=SECUENCIA,
                   labels=dict(value="Fallas por trimestre", inicio="Trimestre", causa="Tipo de falla"))
+    fig.update_layout(legend_title_text="", xaxis_title=None)
     st.plotly_chart(estilo(fig, 360, "¿Qué tipo de falla está creciendo o bajando?"), width="stretch")
     st.caption("Cada franja de color es un tipo de falla; su grosor es el número de fallas de cada trimestre.")
 

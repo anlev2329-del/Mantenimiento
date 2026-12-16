@@ -1,25 +1,25 @@
 [theme]
-base = "dark"
-primaryColor = "#22d3ee"
-backgroundColor = "#070b1a"
-secondaryBackgroundColor = "#111a36"
-textColor = "#e2e8ff"
-linkColor = "#67e8f9"
-font = "Barlow:https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&display=swap"
-headingFont = "Barlow Condensed:https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&display=swap"
-headingFontWeights = 700
-baseFontSize = 15
-baseRadius = "12px"
-borderColor = "#1f2a4d"
+base = "light"
+primaryColor = "#0a6ed1"
+backgroundColor = "#e6ebf1"
+secondaryBackgroundColor = "#dae1e9"
+textColor = "#1d2d3e"
+linkColor = "#0a6ed1"
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+headingFont = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+headingFontWeights = 600
+baseFontSize = 14
+baseRadius = "6px"
+borderColor = "#c8d1dc"
 showWidgetBorder = true
-chartCategoricalColors = ["#22d3ee", "#8b5cf6", "#e879f9", "#fbbf24", "#f43f5e", "#34d399", "#3b82f6", "#94a3b8"]
+chartCategoricalColors = ["#0a6ed1", "#1d2d3e", "#1b9aaa", "#e8a33d", "#c0392b", "#3a8f5c", "#6c5fc7", "#7a8794"]
 
 [theme.sidebar]
-backgroundColor = "#050816"
-secondaryBackgroundColor = "#111a36"
-textColor = "#cbd5f5"
-linkColor = "#67e8f9"
-borderColor = "#1f2a4d"
+backgroundColor = "#1d2d3e"
+secondaryBackgroundColor = "#2a3d52"
+textColor = "#e5eaf0"
+linkColor = "#7ab8f5"
+borderColor = "#364c63"
 
 [server]
 headless = true
