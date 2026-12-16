@@ -1,25 +1,25 @@
 [theme]
-base = "light"
-primaryColor = "#0fa3b1"
-backgroundColor = "#f2f5f9"
-secondaryBackgroundColor = "#e8edf3"
-textColor = "#0b2e4f"
-linkColor = "#0f7fa8"
+base = "dark"
+primaryColor = "#22d3ee"
+backgroundColor = "#070b1a"
+secondaryBackgroundColor = "#111a36"
+textColor = "#e2e8ff"
+linkColor = "#67e8f9"
 font = "Barlow:https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&display=swap"
 headingFont = "Barlow Condensed:https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&display=swap"
 headingFontWeights = 700
 baseFontSize = 15
-baseRadius = "10px"
-borderColor = "#dde4ec"
+baseRadius = "12px"
+borderColor = "#1f2a4d"
 showWidgetBorder = true
-chartCategoricalColors = ["#0b2e4f", "#0fa3b1", "#6a6fe0", "#d1495b", "#e9a23b", "#2e9e6b", "#b45bb5", "#7a8796"]
+chartCategoricalColors = ["#22d3ee", "#8b5cf6", "#e879f9", "#fbbf24", "#f43f5e", "#34d399", "#3b82f6", "#94a3b8"]
 
 [theme.sidebar]
-backgroundColor = "#0b2e4f"
-secondaryBackgroundColor = "#143d63"
-textColor = "#e8eef5"
-linkColor = "#6fd6df"
-borderColor = "#24507a"
+backgroundColor = "#050816"
+secondaryBackgroundColor = "#111a36"
+textColor = "#cbd5f5"
+linkColor = "#67e8f9"
+borderColor = "#1f2a4d"
 
 [server]
 headless = true
