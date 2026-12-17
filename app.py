@@ -5,6 +5,7 @@ Ejecutar:  streamlit run app.py
 from __future__ import annotations
 
 import io
+import os
 from dataclasses import asdict
 from pathlib import Path
 
@@ -25,7 +26,7 @@ st.set_page_config(
     page_title="Pronóstico de fallas",
     page_icon=":material/precision_manufacturing:",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="auto",
 )
 
 ARCHIVO_DEFECTO = Path(__file__).parent / "Datos_Pronostico_Fallas.xlsx"
@@ -36,6 +37,23 @@ SECUENCIA = [AZUL, NAVY, TEAL, AMBAR, ROJO, VERDE, VIOLETA, GRIS]
 COLOR_DIST = {"Weibull": AZUL, "Gamma": VERDE, "Lognormal": VIOLETA, "Exponencial": AMBAR}
 TONO_COLOR = {"success": VERDE, "warning": AMBAR, "error": ROJO, "info": AZUL}
 PLANTA = "Planta completa"
+URL_PUBLICA = "https://pronostico-fallas.vercel.app"
+
+
+def _detectar_movil() -> bool:
+    """Teléfono por User-Agent (servidor) o por ancho de pantalla informado por la versión web."""
+    if os.environ.get("MOVIL") == "1":
+        return True
+    try:
+        ua = st.context.headers.get("User-Agent", "") or ""
+    except Exception:
+        ua = ""
+    return any(t in ua for t in ("Mobi", "Android", "iPhone"))
+
+
+if "movil" not in st.session_state:
+    st.session_state["movil"] = _detectar_movil()
+MOVIL = bool(st.session_state["movil"])
 FUENTE = "Inter, 'Segoe UI', Arial, sans-serif"
 FUENTE_TITULO = FUENTE
 
@@ -115,6 +133,29 @@ st.markdown(
     .paso {display: flex; align-items: center; gap: 9px; margin: 16px 0 4px; font-weight: 600; color: #fff; font-size: .88rem;}
     .paso span {width: 22px; height: 22px; border-radius: 4px; background: #0a6ed1; display: grid; place-items: center;
                 font-size: .75rem; color: #fff;}
+    .qr {background: #fff; border-radius: 6px; padding: 8px; text-align: center; margin-bottom: 8px;}
+    .qr svg {width: 100%; max-width: 200px; height: auto;}
+    /* ---------- Celular ---------- */
+    @media (max-width: 640px) {
+      .block-container {padding: 3.2rem .7rem 2rem !important;}
+      .hero .cuerpo {padding: 14px 14px 10px;}
+      .hero .titulo {font-size: 1.25rem;}
+      .hero .sub {display: none;}
+      .hero .chips > * {flex: 1 1 50%; padding: 7px 10px !important; font-size: .74rem;}
+      .st-key-kpis [data-testid="stHorizontalBlock"] {flex-wrap: wrap !important; gap: 8px !important;}
+      .st-key-kpis [data-testid="stColumn"] {flex: 1 1 calc(50% - 8px) !important; min-width: calc(50% - 8px) !important;}
+      [data-testid="stMetric"] {padding: 10px 11px !important;}
+      [data-testid="stMetricValue"] {font-size: 1.3rem !important;}
+      [data-testid="stMetricLabel"] p {font-size: .72rem !important;}
+      [data-testid="stMetric"] [data-testid="stVegaLiteChart"], [data-testid="stMetric"] .vega-embed {max-height: 34px; overflow: hidden;}
+      .stTabs [role="tablist"] {flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none;
+                                -webkit-overflow-scrolling: touch;}
+      .stTabs [role="tablist"]::-webkit-scrollbar {display: none;}
+      .stTabs [role="tab"] {flex: 0 0 auto; white-space: nowrap;}
+      .sec {font-size: 1rem !important;}
+      .leyenda {font-size: .74rem; gap: 6px 12px !important;}
+      [data-testid="stPlotlyChart"] {padding: 6px 4px !important;}
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -142,6 +183,8 @@ CONFIG_GRAF = {
     "toImageButtonOptions": {"format": "png", "scale": 3, "filename": "grafico_pronostico_fallas"},
     "locale": "es",
 }
+if MOVIL:
+    CONFIG_GRAF = {**CONFIG_GRAF, "displayModeBar": False, "scrollZoom": False}
 
 
 def rgba(hex_color: str, alpha: float) -> str:
@@ -150,8 +193,38 @@ def rgba(hex_color: str, alpha: float) -> str:
     return f"rgba({r},{g},{b},{alpha})"
 
 
+def _partir(texto: str, ancho: int = 36) -> str:
+    """Parte un título largo en líneas para pantallas angostas."""
+    lineas, actual = [], ""
+    for w in texto.split():
+        if actual and len(actual) + 1 + len(w) > ancho:
+            lineas.append(actual); actual = w
+        else:
+            actual = f"{actual} {w}".strip()
+    return "<br>".join([*lineas, actual])
+
+
 def estilo(fig: go.Figure, alto: int = 400, titulo: str | None = None) -> go.Figure:
     """Estilo corporativo común a todos los gráficos."""
+    if MOVIL:
+        n_lineas = len(_partir(titulo).split("<br>")) if titulo else 0
+        fig.update_layout(
+            height=int(min(alto, 520) * 0.85) + 18 * max(n_lineas - 1, 0),
+            title=dict(text=f"<b>{_partir(titulo)}</b>", x=0.02, xanchor="left",
+                       font=dict(size=13, family=FUENTE_TITULO, color=NAVY)) if titulo else None,
+            margin=dict(l=4, r=8, t=(30 + 18 * n_lineas) if titulo else 16, b=8),
+            font=dict(family=FUENTE, size=10.5, color="#3d5166"),
+            paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+            legend=dict(orientation="h", yanchor="top", y=-0.16, x=0, font=dict(size=10), bgcolor="rgba(0,0,0,0)"),
+            hoverlabel=dict(namelength=-1, bgcolor="#1d2d3e", bordercolor="#1d2d3e",
+                            font=dict(family=FUENTE, color="#ffffff", size=11)),
+            separators=",.", dragmode=False,
+        )
+        fig.update_xaxes(gridcolor="rgba(29,45,62,0.10)", griddash="dot", linecolor="#9aa9b9", zeroline=False,
+                         title_font=dict(size=10, color="#556b82"), ticks="", tickfont=dict(size=9.5))
+        fig.update_yaxes(gridcolor="rgba(29,45,62,0.10)", griddash="dot", linecolor="#9aa9b9", zeroline=False,
+                         title_font=dict(size=10, color="#556b82"), ticks="", tickfont=dict(size=9.5))
+        return fig
     fig.update_layout(
         height=alto,
         title=dict(text=f"<b>{titulo}</b>", x=0.01, xanchor="left",
@@ -213,10 +286,23 @@ def riesgo(df: pd.DataFrame, corte: pd.Timestamp, ventana: int, desde: pd.Timest
 with st.sidebar:
     st.markdown("<div class='marca'><div class='logo'>MC</div><div><div class='n1'>Pronóstico de fallas</div>"
                 "<div class='n2'>Confiabilidad · Monte Carlo</div></div></div>", unsafe_allow_html=True)
+    st.toggle("Vista para celular", key="movil", help="Gráficos y tarjetas adaptados a pantallas angostas. "
+              "Se activa sola al abrir la aplicación desde un teléfono.")
     caja_alcance = st.container()
     caja_horizonte = st.container()
     caja_avanzado = st.expander("Ajustes avanzados del modelo", icon=":material/tune:")
     caja_datos = st.expander("Archivo de datos", icon=":material/upload_file:")
+    with st.expander("Abrir en el celular", icon=":material/smartphone:"):
+        try:
+            import segno
+            qr = segno.make(URL_PUBLICA, error="m")
+            st.markdown(f"<div class='qr'>{qr.svg_inline(scale=4, dark='#1d2d3e', light='#ffffff', border=2)}</div>",
+                        unsafe_allow_html=True)
+        except ImportError:
+            pass
+        st.markdown(f"Escanee el código con la cámara del teléfono o abra **{URL_PUBLICA.removeprefix('https://')}**.\n\n"
+                    "**Instalar como aplicación:** en el teléfono abra el enlace y elija *Agregar a pantalla de inicio* "
+                    "(Safari: botón Compartir · Chrome: menú ⋮). Queda con su ícono y a pantalla completa.")
     caja_descarga = st.container()
 
 with caja_datos:
@@ -348,7 +434,8 @@ serie_mtbf = (dias_mes / fallas_mes).fillna(dias_mes).round(2).tolist()
 serie_mttr = (reciente["horas"] / fallas_mes).fillna(0).round(2).tolist()
 serie_disp = (100 * (1 - reciente["horas"] / (dias_mes * 24))).round(2).tolist()
 neutro = dict(delta_color="off", delta_arrow="off", border=True)
-k = st.columns(5)
+with st.container(key="kpis"):
+    k = st.columns(5)
 k[0].metric("Fallas esperadas", num(tot_f.mean()),
             f"Rango {num(np.percentile(tot_f, LO))} a {num(np.percentile(tot_f, HI))}", **neutro,
             chart_data=reciente["fallas"].tolist(), chart_type="bar",
@@ -372,7 +459,7 @@ k[4].metric("Disponibilidad", pct(an.disponibilidad, 1), "Operando sin fallas", 
 
 ESCALA_ESCENARIOS = [[0, "#c0392b"], [0.3, "#a05ca8"], [0.55, "#5b6fd6"], [0.8, "#2f8fd0"], [1, "#1b9aaa"]]
 MES_CORTO = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"]
-N_LINEAS = 150
+N_LINEAS = 80 if MOVIL else 150
 
 
 def etiqueta_mes(ts: pd.Timestamp) -> str:
@@ -384,7 +471,7 @@ def trayectorias(col: str, matriz: np.ndarray, titulo: str, unidad: str) -> go.F
     from plotly.colors import sample_colorscale
     from scipy.stats import gaussian_kde
 
-    hist = an.mensual[~an.mensual["parcial"]].tail(24)
+    hist = an.mensual[~an.mensual["parcial"]].tail(12 if MOVIL else 24)
     meses = sim.meses
     ancla_x, ancla_y = hist.index[-1], float(hist[col].iloc[-1])
     x_tray = [ancla_x, *meses]
@@ -395,12 +482,13 @@ def trayectorias(col: str, matriz: np.ndarray, titulo: str, unidad: str) -> go.F
     rangos = np.linspace(0, 1, len(elegidos))
     colores = sample_colorscale(ESCALA_ESCENARIOS, list(rangos))
 
-    fig = make_subplots(rows=1, cols=2, shared_yaxes=True, column_widths=[0.85, 0.15], horizontal_spacing=0.012)
+    fig = make_subplots(rows=1, cols=1) if MOVIL else make_subplots(
+        rows=1, cols=2, shared_yaxes=True, column_widths=[0.85, 0.15], horizontal_spacing=0.012)
     fin_x = meses[-1] + pd.Timedelta(days=15)
     fig.add_vrect(x0=ancla_x, x1=fin_x, fillcolor=rgba(AZUL, 0.07), line_width=0, layer="below", row=1, col=1)
     fig.add_annotation(x=ancla_x, y=1, xref="x", yref="paper", xanchor="left", yanchor="top", showarrow=False,
                        text=f"<b>Proyección {etiqueta_mes(meses[0])} – {etiqueta_mes(meses[-1])}</b>",
-                       font=dict(color=NAVY, size=13), xshift=8, yshift=-4)
+                       font=dict(color=NAVY, size=10 if MOVIL else 13), xshift=4 if MOVIL else 8, yshift=-4)
 
     for i, r, c in zip(elegidos, rangos, colores):
         fig.add_scatter(x=x_tray, y=[ancla_y, *matriz[i]], mode="lines", line=dict(color=c, width=1),
@@ -422,6 +510,20 @@ def trayectorias(col: str, matriz: np.ndarray, titulo: str, unidad: str) -> go.F
                     hovertemplate=f"Media %{{x|%m/%Y}}: %{{y:,.1f}} {unidad}<extra></extra>", row=1, col=1)
 
     ultimo = matriz[:, -1]
+    p_lo, p_hi = np.percentile(ultimo, [LO, HI])
+    techo = max(matriz[elegidos].max(), hist[col].max(), ancla_y) * 1.06
+    if MOVIL:
+        ticks = pd.date_range(hist.index[0], meses[-1], freq="6MS")
+        fig.update_xaxes(tickvals=ticks, ticktext=[etiqueta_mes(t) for t in ticks], showgrid=False,
+                         range=[hist.index[0] - pd.Timedelta(days=10), fin_x])
+        fig.update_yaxes(range=[0, techo], ticksuffix=" h" if unidad == "h" else "", zeroline=True)
+        fig.add_annotation(x=1, y=1, xref="paper", yref="paper", xanchor="right", yanchor="bottom", showarrow=False,
+                           text=f"<b>{etiqueta_mes(meses[-1])}: {num(p_lo)}–{num(p_hi)} {unidad} (IC {confianza} %)</b>",
+                           font=dict(size=10, color=NAVY))
+        estilo(fig, 470, titulo)
+        fig.update_layout(hovermode="closest", margin=dict(l=4, r=8, t=26, b=8),
+                          legend=dict(orientation="h", yanchor="top", y=-0.1, x=0, font=dict(size=10)))
+        return fig
     if np.allclose(ultimo % 1, 0):
         paso = max(1, int(np.ceil((ultimo.max() - ultimo.min() + 1) / 25)))
         bordes = np.arange(ultimo.min() - 0.5, ultimo.max() + paso + 0.5, paso)
@@ -438,7 +540,6 @@ def trayectorias(col: str, matriz: np.ndarray, titulo: str, unidad: str) -> go.F
         dens = gaussian_kde(ultimo)(grilla)
         fig.add_scatter(x=dens / dens.max() * conteo.max(), y=grilla, mode="lines", line=dict(color=NAVY, width=2),
                         showlegend=False, hoverinfo="skip", row=1, col=2)
-    p_lo, p_hi = np.percentile(ultimo, [LO, HI])
     for v, txt in [(p_hi, f"P{HI}"), (p_lo, f"P{LO}")]:
         fig.add_shape(type="line", xref="x2 domain", x0=0, x1=1, yref="y", y0=v, y1=v,
                       line=dict(color=NAVY, width=1, dash="dot"))
@@ -449,7 +550,6 @@ def trayectorias(col: str, matriz: np.ndarray, titulo: str, unidad: str) -> go.F
     fig.add_annotation(xref="x2 domain", x=0, yref="paper", y=-0.1, yanchor="top", xanchor="left", showarrow=False,
                        text=f"<b>IC {confianza} %: {num(p_lo)} – {num(p_hi)} {unidad}</b>", font=dict(size=12, color=NAVY))
 
-    techo = max(matriz[elegidos].max(), hist[col].max(), ancla_y) * 1.06
     ticks = pd.date_range(hist.index[0], meses[-1], freq="4MS")
     fig.update_xaxes(tickvals=ticks, ticktext=[etiqueta_mes(t) for t in ticks], showgrid=False,
                      range=[hist.index[0] - pd.Timedelta(days=10), fin_x], row=1, col=1)
@@ -470,8 +570,11 @@ def leyenda_trayectorias() -> None:
         ("background:repeating-linear-gradient(90deg,#111 0 6px,transparent 6px 10px)", "Pronóstico para planear (media)"),
         (f"background:{rgba(AZUL, .18)};height:12px", "Zona proyectada"),
     ]
+    if MOVIL:
+        items[0] = (items[0][0], "Escenarios: rojo = bajos · azul verdoso = altos")
     st.markdown("<div class='leyenda'>" + "".join(f"<span><i class='sw' style='{e}'></i>{t}</span>" for e, t in items)
-                + "<span>· Panel derecho: distribución del último mes</span></div>", unsafe_allow_html=True)
+                + ("" if MOVIL else "<span>· Panel derecho: distribución del último mes</span>") + "</div>",
+                unsafe_allow_html=True)
 
 
 def histograma(valores: np.ndarray, titulo: str, eje: str, color: str) -> go.Figure:
@@ -569,10 +672,13 @@ with tabs[1]:
         "sin fallar y su patrón histórico.\n"
         "- **Horas de parada esperadas**: combina probabilidad e impacto; es el mejor criterio para priorizar.\n"
         "- Un equipo puede tener probabilidad baja pero aparecer arriba si cada falla suya detiene la línea muchas horas.")
-    top15 = top.head(15).iloc[::-1]
-    corto = [e if len(e) <= 42 else e[:40] + "…" for e in top15["Equipo"]]
-    acum15 = acum.head(15).iloc[::-1]
+    n_top, largo = (10, 22) if MOVIL else (15, 42)
+    top15 = top.head(n_top).iloc[::-1]
+    corto = [e if len(e) <= largo else e[:largo - 2] + "…" for e in top15["Equipo"]]
+    acum15 = acum.head(n_top).iloc[::-1]
     fig = make_subplots(rows=1, cols=2, shared_yaxes=True, column_widths=[0.78, 0.22], horizontal_spacing=0.02)
+    if MOVIL:
+        fig = make_subplots(rows=1, cols=1)
     fig.add_bar(y=corto, x=top15["Horas parada"], orientation="h", marker_color=AZUL, name="Horas perdidas",
                 text=[f"{num(v)} h" for v in top15["Horas parada"]], textposition="outside", cliponaxis=False,
                 customdata=top15["Equipo"], hovertemplate="%{customdata}<br>%{x:,.1f} h perdidas<extra></extra>",
@@ -580,13 +686,14 @@ with tabs[1]:
     fig.add_scatter(y=corto, x=acum15, mode="lines+markers+text", line=dict(color=AMBAR, width=2.5), name="% acumulado",
                     marker=dict(size=7, color=AMBAR), text=[pct(v) for v in acum15], textposition="middle right",
                     textfont=dict(size=10, color=NAVY), hovertemplate="%{x:.1%} del total acumulado<extra></extra>",
-                    row=1, col=2)
-    fig.add_vline(x=0.8, line=dict(color=GRIS, dash="dot"), row=1, col=2)
+                    row=1, col=2) if not MOVIL else None
+    if not MOVIL:
+        fig.add_vline(x=0.8, line=dict(color=GRIS, dash="dot"), row=1, col=2)
+        fig.update_xaxes(tickformat=".0%", range=[0, 1.15], title_text="Acumulado", row=1, col=2)
     fig.update_xaxes(title_text="Horas perdidas en el historial", row=1, col=1)
-    fig.update_xaxes(tickformat=".0%", range=[0, 1.15], title_text="Acumulado", row=1, col=2)
     fig.update_yaxes(tickfont=dict(size=10.5), showgrid=False)
     fig.update_layout(showlegend=False, bargap=0.28)
-    st.plotly_chart(estilo(fig, 520, f"Los 15 equipos con más horas perdidas · {n80} equipos suman el 80 %"),
+    st.plotly_chart(estilo(fig, 520, f"Los {n_top} equipos con más horas perdidas · {n80} equipos suman el 80 %"),
                     width="stretch", theme=None, config=CONFIG_GRAF)
     como_leer("Diagrama de Pareto. Las barras son las horas perdidas por cada equipo y la línea ámbar el porcentaje "
               "acumulado. Los equipos a la izquierda de donde la línea cruza el 80 % son los «pocos vitales»: "

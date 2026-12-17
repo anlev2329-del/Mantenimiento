@@ -115,7 +115,7 @@ def lectura_trayectorias(meses: pd.DatetimeIndex, matriz: np.ndarray, mensual: p
         f"**{num(reales.mean(), 1)}** de promedio real en los últimos 12 meses.")
     partes.append(
         f"En todo el período el total quedará entre **{num(t_lo)} y {num(t_hi)}{sufijo}** con {conf} % de confianza. "
-        f"Para **{meses[-1].strftime('%m/%Y')}** (panel derecho) el intervalo es **{num(p_lo)} – {num(p_hi)}{sufijo}**: "
+        f"Para **{meses[-1].strftime('%m/%Y')}** el intervalo es **{num(p_lo)} – {num(p_hi)}{sufijo}**: "
         f"un solo mes varía mucho más que el total, por eso conviene planear por trimestre o por año.")
     if mes_en_curso and not resumida:
         partes.append(

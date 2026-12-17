@@ -2,7 +2,13 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="icono-180.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Pronóstico" />
   <title>Pronóstico de fallas · Monte Carlo</title>
   <meta name="theme-color" content="#1d2d3e" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230a6ed1'/%3E%3Ctext x='32' y='42' font-family='Arial' font-weight='700' font-size='26' fill='white' text-anchor='middle'%3EMC%3C/text%3E%3C/svg%3E" />
@@ -47,6 +53,7 @@
     @keyframes traza {to {stroke-dashoffset: 0;}}
     @keyframes giro {to {transform: rotate(360deg);}}
     @media (max-width: 860px) {#splash {grid-template-columns: 1fr;} .der {display: none;}}
+    @media (max-width: 560px) {.izq {padding: 36px 22px calc(28px + env(safe-area-inset-bottom)) !important;} .izq h1 {font-size: 1.6rem !important;} .nota {font-size: .72rem;}}
   </style>
 </head>
 <body>
@@ -117,7 +124,8 @@
     import { mount } from "https://cdn.jsdelivr.net/npm/@stlite/browser@1.14.0/build/stlite.js";
 
     mount({
-      requirements: ["plotly", "scipy", "openpyxl", "matplotlib", "fpdf2"],
+      requirements: ["plotly", "scipy", "openpyxl", "matplotlib", "fpdf2", "segno"],
+      env: { MOVIL: (window.innerWidth < 700 || /Mobi|Android|iPhone/.test(navigator.userAgent)) ? "1" : "0" },
       entrypoint: "app.py",
       disableProgressToasts: true,
       files: {
