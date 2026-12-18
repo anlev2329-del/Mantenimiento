@@ -390,7 +390,7 @@ def generar(c: dict, secciones: list[str]) -> bytes:
             ("Horas de parada", f"{num(tot_h.mean())} h", f"Peor caso {num(np.percentile(tot_h, hi))} h"),
             ("Una falla cada", f"{num(an.mtbf_h / 24, 1)} d", f"MTBF {num(an.mtbf_h, 1)} h"),
             ("Cada falla detiene", f"{num(an.mttr_h, 1)} h", "MTTR"),
-            ("Disponibilidad", pct(an.disponibilidad, 1), "MTBF/(MTBF+MTTR)"),
+            ("Disponibilidad por fallas", pct(an.disponibilidad, 1), "1 − MTTR/MTBF, tiempo calendario"),
         ])
 
     if "escenarios" in secciones:
@@ -504,8 +504,9 @@ def generar(c: dict, secciones: list[str]) -> bytes:
             (f"P{lo} / P{hi}", f"Escenario bajo y alto: entre ambos cae el resultado {conf} de cada 100 veces."),
             ("MTBF", "Tiempo medio entre fallas. Más alto es mejor."),
             ("MTTR", "Tiempo medio de reparación. Más bajo es mejor."),
-            ("Disponibilidad", "Tiempo sin paradas por falla: MTBF / (MTBF + MTTR)."),
-            ("β de Weibull", "< 1 fallas tempranas · ≈ 1 al azar · > 1 desgaste."),
+            ("Disponibilidad por fallas", "Tiempo calendario sin parada por avisos de falla: 1 − MTTR / MTBF. "
+                                           "No incluye paradas programadas; no equivale a la disponibilidad del OEE."),
+            ("β de Weibull", "Riesgo frente al tiempo desde la última falla: < 1 baja · ≈ 1 constante · > 1 sube."),
             ("Pareto 80/20", "Pocos equipos concentran la mayor parte de las horas perdidas."),
         ], columns=["Término", "Significado"]), (40, 140))
 

@@ -35,17 +35,16 @@ def tendencia(pronostico_anual: float, real_12m: float) -> tuple[str, str, float
 
 
 def patron_falla(beta: float) -> str:
+    """Describe lo que muestran los datos sobre los tiempos entre fallas, sin atribuir causas."""
     if beta < 0.95:
-        return (f"**Muchas fallas llegan poco después de otra falla o de una reparación** (β = {num(beta, 2)}). "
-                "Esto suele indicar reparaciones incompletas, ajustes mal hechos, repuestos de baja calidad o arranques "
-                "difíciles, más que desgaste. Conviene revisar la calidad de las intervenciones y las fallas repetidas.")
+        return (f"**En los datos, las fallas tienden a agruparse:** la probabilidad de una nueva falla es mayor poco "
+                f"después de la anterior y disminuye con el tiempo (β de Weibull = {num(beta, 2)}, menor que 1). "
+                "El dato describe el patrón de los avisos; sus causas deben confirmarse con el equipo de mantenimiento.")
     if beta <= 1.05:
-        return (f"**Las fallas llegan al azar**, sin relación con el tiempo desde la última intervención (β = {num(beta, 2)}). "
-                "Cambiar piezas por calendario aporta poco; rinde más el monitoreo de condición (vibraciones, temperatura, "
-                "inspecciones) para detectar la falla antes de que ocurra.")
-    return (f"**Las fallas aumentan a medida que pasa el tiempo** desde la última intervención (β = {num(beta, 2)}): "
-            "hay desgaste. El mantenimiento preventivo programado es efectivo; conviene ajustar su frecuencia al "
-            "tiempo característico de falla.")
+        return (f"**En los datos, el tiempo entre fallas no cambia el riesgo:** la probabilidad de falla es similar "
+                f"sin importar cuánto tiempo pasó desde la anterior (β de Weibull = {num(beta, 2)}, cercano a 1).")
+    return (f"**En los datos, el riesgo de falla aumenta con el tiempo** transcurrido desde la falla anterior "
+            f"(β de Weibull = {num(beta, 2)}, mayor que 1).")
 
 
 def resumen_ejecutivo(nombre: str, horizonte: int, inicio: pd.Timestamp, fin: pd.Timestamp, conf: int,
@@ -75,7 +74,7 @@ def resumen_ejecutivo(nombre: str, horizonte: int, inicio: pd.Timestamp, fin: pd
         lineas.append(f"Es un ritmo **{pct(-cambio)} menor que el último año** ({num(real_12m)} fallas): "
                       "el último año fue peor que el promedio histórico.")
     lineas.append(
-        f"Esas fallas detendrían el proceso unas **{num(h_media)} horas** (≈ {num(h_media / 24, 1)} días de producción). "
+        f"Esas fallas detendrían el proceso unas **{num(h_media)} horas** (equivale a {num(h_media / 24, 1)} días completos de 24 h). "
         f"En un escenario desfavorable (P{hi}) podrían ser **{num(h_alta)} horas**.")
     lineas.append(
         f"En promedio ocurre una falla cada **{num(mtbf_h / 24, 1)} días** y cada una detiene el proceso "
@@ -88,7 +87,7 @@ def resumen_ejecutivo(nombre: str, horizonte: int, inicio: pd.Timestamp, fin: pd
     if equipo:
         foco.append(f"el equipo con más horas perdidas es **{equipo[0]}** ({num(equipo[1])} h en el historial)")
     if foco:
-        lineas.append("**Dónde actuar:** " + " y ".join(foco) + ".")
+        lineas.append("**Mayor concentración en el historial:** " + " y ".join(foco) + ".")
     return tono, etiqueta, "\n\n".join(lineas)
 
 
@@ -116,7 +115,7 @@ def lectura_trayectorias(meses: pd.DatetimeIndex, matriz: np.ndarray, mensual: p
     partes.append(
         f"En todo el período el total quedará entre **{num(t_lo)} y {num(t_hi)}{sufijo}** con {conf} % de confianza. "
         f"Para **{meses[-1].strftime('%m/%Y')}** el intervalo es **{num(p_lo)} – {num(p_hi)}{sufijo}**: "
-        f"un solo mes varía mucho más que el total, por eso conviene planear por trimestre o por año.")
+        f"un solo mes varía mucho más que el total del período.")
     if mes_en_curso and not resumida:
         partes.append(
             f"El primer punto ({mes(mes_en_curso['mes'])}) ya incluye las **{num(mes_en_curso['fallas'])} fallas "
@@ -141,15 +140,14 @@ def lectura_escenarios(fallas_mes: np.ndarray, meta_mes: int, horas_tot: np.ndar
         f"**{num(meta_total)} fallas** en el período es **{pct(p_total)}**. "
     )
     if tono == "error":
-        texto += "Con el comportamiento actual **lo más probable es no cumplir** la meta: se necesitan acciones para bajar la frecuencia o la duración de las fallas."
+        texto += "Si el comportamiento se mantiene como en el historial, **es más probable no cumplir la meta que cumplirla**."
     elif tono == "warning":
         if peor >= 0.4:
-            texto += ("Cumplir o no es **prácticamente una moneda al aire**: la meta está en el valor esperado. "
-                      "Para asegurarla hacen falta acciones que bajen la frecuencia o la duración de las fallas.")
+            texto += "Cumplir o no tiene **probabilidades parecidas**: la meta está cerca del valor esperado."
         else:
-            texto += "La meta es **alcanzable pero con riesgo** apreciable; conviene un plan de contingencia."
+            texto += "Lo más probable es **cumplir la meta**, aunque con un riesgo apreciable de no hacerlo."
     else:
-        texto += "La meta es **holgada** frente al comportamiento esperado."
+        texto += "Lo más probable es **cumplir la meta** con margen frente al comportamiento esperado."
     return tono, texto
 
 
@@ -199,8 +197,7 @@ def lectura_equipos(rq: pd.DataFrame, ventana: int, n80: int) -> str:
         f"{lista(impacto, 'Horas esperadas', lambda v: num(v, 1) + ' h esperadas')}. "
         f"La tabla está ordenada por este criterio.\n\n"
         f"Se esperan en total **{num(rq['Prob. falla'].sum(), 1)} fallas** entre todos los equipos. "
-        f"Además, **{n80} equipos concentran el 80 % de las horas perdidas** en el historial: enfocar ahí el "
-        "mantenimiento rinde mucho más que repartir el esfuerzo."
+        f"Además, **{n80} equipos concentran el 80 % de las horas perdidas** en el historial."
     )
 
 
@@ -236,7 +233,7 @@ def lectura_comparativo(comp: pd.DataFrame) -> str:
         f"({pct(md['Disponibilidad'], 2)}). "
     )
     if len(criticas):
-        texto += ("En la matriz, las líneas arriba a la derecha (muchas fallas **y** muchas horas) son la prioridad: "
+        texto += ("Por encima del promedio a la vez en fallas **y** en horas de parada están: "
                   + ", ".join(f"**{p}**" for p in criticas["Proceso"]) + ".")
     else:
         texto += "Ninguna línea está a la vez por encima del promedio en fallas y en horas."

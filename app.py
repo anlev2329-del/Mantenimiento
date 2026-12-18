@@ -527,9 +527,14 @@ k[2].metric("Una falla cada", f"{num(an.mtbf_h / 24, 1)} días", f"MTBF = {num(a
 k[3].metric("Cada falla detiene", f"{num(an.mttr_h, 1)} h", f"MTTR · mediana {num(np.median(an.paradas), 1)} h", **neutro,
             chart_data=serie_mttr, chart_type="area",
             help="Tiempo medio de reparación (MTTR). Más bajo es mejor. La mediana muestra el caso típico.")
-k[4].metric("Disponibilidad", pct(an.disponibilidad, 1), "Operando sin fallas", **neutro,
+k[4].metric("Disponibilidad por fallas", pct(an.disponibilidad, 1), "Tiempo calendario sin parada", **neutro,
             chart_data=serie_disp, chart_type="area",
-            help="Porcentaje del tiempo sin paradas por falla: MTBF / (MTBF + MTTR).")
+            help="Porcentaje del tiempo calendario (24 h, todos los días) en que la línea no estuvo detenida por un "
+                 "aviso de falla de SAP: 1 − MTTR / MTBF, es decir, 1 − horas de parada por falla / horas calendario. "
+                 "No incluye paradas programadas, mantenimiento preventivo, cambios de producto ni otras paradas que no "
+                 "se registran como aviso de falla, por eso no es igual a la disponibilidad del OEE. Se excluyen las "
+                 "duraciones atípicas según «Ajustes avanzados». El minigráfico muestra el valor de cada uno de los "
+                 "últimos 24 meses.")
 
 
 # ── Gráficos reutilizables ─────────────────────────────────────────────────
@@ -831,7 +836,7 @@ with tabs[1]:
     como_leer(
         "- **Prob. de fallar**: qué tan probable es que el equipo falle en la ventana, considerando cuántos días lleva "
         "sin fallar y su patrón histórico.\n"
-        "- **Horas de parada esperadas**: combina probabilidad e impacto; es el mejor criterio para priorizar.\n"
+        "- **Horas de parada esperadas**: combina probabilidad e impacto (probabilidad × reparación media).\n"
         "- Un equipo puede tener probabilidad baja pero aparecer arriba si cada falla suya detiene la línea muchas horas.")
     n_top, largo = (10, 22) if MOVIL else (15, 42)
     top15 = top.head(n_top).iloc[::-1]
@@ -860,8 +865,8 @@ with tabs[1]:
                     selection_mode="points")
     st.caption("Haga clic en una barra para abrir la ficha de ese equipo.")
     como_leer("Diagrama de Pareto. Las barras son las horas perdidas por cada equipo y la línea ámbar el porcentaje "
-              "acumulado. Los equipos a la izquierda de donde la línea cruza el 80 % son los «pocos vitales»: "
-              "atenderlos resuelve la mayor parte del problema.")
+              "acumulado. Los equipos que quedan antes de que la línea cruce el 80 % concentran la mayor parte de "
+              "las horas perdidas registradas.")
     if st.session_state.pop("_abrir_ficha", False) and st.session_state.get("ficha_eq"):
         ficha_equipo(st.session_state["ficha_eq"])
 
@@ -984,9 +989,9 @@ with tabs[4]:
     p1.caption(f"Lo elegido explica el **{pct(s_f)}** de las fallas y el **{pct(s_h)}** de las horas de parada "
                "de los últimos 24 meses.")
     red_f = p2.slider("Reducción de fallas en lo elegido", 0, 100, 30, 5, format="%d %%", key="plan_red",
-                      help="Ej.: 30 % si el plan preventivo evita 3 de cada 10 fallas de lo elegido.")
+                      help="Ej.: 30 % significa que el plan evitaría 3 de cada 10 fallas de lo elegido.")
     red_t = p2.slider("Reducción del tiempo de reparación en lo elegido", 0, 80, 0, 5, format="%d %%", key="plan_mttr",
-                      help="Repuestos en sitio, procedimientos estándar, personal entrenado.")
+                      help="Ej.: 20 % significa que cada reparación de lo elegido duraría un 20 % menos.")
     ini_plan = p2.select_slider("El plan empieza a dar efecto en", options=list(range(len(sim.meses))),
                                 value=min(1, len(sim.meses) - 1), key=f"plan_ini_{alcance}",
                                 format_func=lambda i: nv.mes(sim.meses[i]).capitalize())
@@ -1005,8 +1010,8 @@ with tabs[4]:
     with st.container(key="kpis_plan"):
         q = st.columns(5 if costo else 4)
     q[0].metric("Fallas evitadas", num(evit_f), f"{num(tot_f.mean())} → {num(tot_fp.mean())}", **neutro)
-    q[1].metric("Horas de línea recuperadas", f"{num(evit_h)} h", f"≈ {num(evit_h / 24, 1)} días de producción", **neutro)
-    q[2].metric("Disponibilidad en el período", pct(d1, 1), f"{(d1 - d0) * 100:+.1f} puntos".replace(".", ","), **neutro)
+    q[1].metric("Horas de línea recuperadas", f"{num(evit_h)} h", f"equivale a {num(evit_h / 24, 1)} días de 24 h", **neutro)
+    q[2].metric("Disponibilidad por fallas", pct(d1, 1), f"{(d1 - d0) * 100:+.1f} puntos".replace(".", ","), **neutro)
     q[3].metric("Prob. de exceder el presupuesto de horas", pct((tot_hp > presupuesto).mean()),
                 f"sin plan: {pct((tot_h > presupuesto).mean())}", **neutro,
                 help=f"Presupuesto de {num(presupuesto)} h definido en la pestaña «¿Cumpliré la meta?».")
@@ -1017,13 +1022,13 @@ with tabs[4]:
         conclusion("info", "Elija qué incluir en el plan y mueva los controles de reducción para ver su efecto.")
     else:
         texto_plan = (f"Si el plan logra lo supuesto, en {horizonte} meses se evitarían unas **{num(evit_f)} fallas** y se "
-                      f"recuperarían **{num(evit_h)} horas** de línea (≈ {num(evit_h / 24, 1)} días de producción). "
-                      f"La disponibilidad pasaría de **{pct(d0, 1)}** a **{pct(d1, 1)}**.")
+                      f"recuperarían **{num(evit_h)} horas** de línea (equivale a {num(evit_h / 24, 1)} días de 24 h). "
+                      f"La disponibilidad por fallas pasaría de **{pct(d0, 1)}** a **{pct(d1, 1)}**.")
         if costo:
             texto_plan += f" Con {num(costo)} por hora de parada, el ahorro esperado es de **{num(evit_h * costo)}**."
         if foco != "todo" and s_h < .05:
-            texto_plan += (" Lo elegido pesa poco en el total: aunque se eliminara por completo, el efecto en la línea "
-                           "sería pequeño. Revise el Pareto de la pestaña «¿Qué equipos?».")
+            texto_plan += (f" Lo elegido representa solo el {pct(s_h)} de las horas de parada recientes, así que "
+                           "incluso eliminándolo por completo el efecto en el total de la línea sería pequeño.")
         conclusion("success" if evit_h > 0 else "info", texto_plan)
 
     ver = st.segmented_control("Ver el efecto en", ["horas", "fallas"], default="horas", key="plan_ver",
@@ -1052,8 +1057,8 @@ with tabs[4]:
         "plan evitaría (participación de lo elegido × reducción) y se descuentan las horas en proporción, incluida la "
         "reducción del tiempo de reparación. Así el plan conserva la incertidumbre del pronóstico.\n"
         "- **Participación**: el peso de lo elegido se mide con los últimos 24 meses, para reflejar la situación actual.\n"
-        "- **Supuesto clave**: las reducciones las define usted. Use valores prudentes (10–30 %) salvo que tenga "
-        "evidencia de un resultado mayor, por ejemplo de un plan similar en otra línea.")
+        "- **Supuesto clave**: las reducciones las define usted; la herramienta no estima cuánto logrará un plan, "
+        "solo calcula el efecto de los valores que usted ingrese.")
 
 # 6. ¿Cómo se comparan las líneas?
 with tabs[5]:
@@ -1093,7 +1098,7 @@ with tabs[5]:
                       "<br>Reparación media: %{customdata[2]:.2f} h<extra></extra>"))
     fig.add_vline(x=comp["Fallas media"].mean(), line=dict(color=GRIS, dash="dot"))
     fig.add_hline(y=comp["Horas media"].mean(), line=dict(color=GRIS, dash="dot"))
-    fig.add_annotation(x=1, y=1, xref="paper", yref="paper", text="PRIORIDAD", showarrow=False,
+    fig.add_annotation(x=1, y=1, xref="paper", yref="paper", text="Más fallas y más horas", showarrow=False,
                        font=dict(color=ROJO, size=12), xanchor="right", yanchor="top")
     rx = comp["Fallas media"].max() - comp["Fallas media"].min()
     ry = comp["Horas media"].max() - comp["Horas media"].min()
@@ -1120,12 +1125,12 @@ with tabs[5]:
 
     tabla_comp = comp.drop(columns=["Fallas bajo", "Fallas alto", "Horas bajo", "Horas alto"])
     st.dataframe(tabla_comp, hide_index=True, width="stretch", column_config={
-        "Disponibilidad": st.column_config.NumberColumn(format="percent"),
         "Fallas media": st.column_config.NumberColumn("Fallas esperadas", format="%.0f"),
         "Horas media": st.column_config.NumberColumn("Horas de parada esperadas", format="%.0f"),
         "Falla cada (días)": st.column_config.NumberColumn(format="%.2f"),
         "Reparación media (h)": st.column_config.NumberColumn(format="%.2f"),
-        "β Weibull": st.column_config.NumberColumn(format="%.2f", help="< 1 fallas tempranas · ≈ 1 azar · > 1 desgaste"),
+        "β Weibull": st.column_config.NumberColumn(format="%.2f", help="< 1 riesgo que baja con el tiempo · ≈ 1 riesgo constante · > 1 riesgo que sube con el tiempo"),
+        "Disponibilidad": st.column_config.NumberColumn("Disponibilidad por fallas", format="percent"),
     })
 
 # 7. ¿Es confiable el pronóstico?
@@ -1195,8 +1200,8 @@ with tabs[7]:
                                      tickvals=[0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20],
                                      ticktext=["0,01", "0,02", "0,05", "0,1", "0,2", "0,5", "1", "2", "5", "10", "20"]))
         c2.plotly_chart(estilo(fig, 380, "¿El riesgo sube o baja con el tiempo?"), width="stretch", theme=None, config=CONFIG_GRAF)
-        c2.caption("Tasa de falla h(t). Si la curva baja, el riesgo es mayor justo después de una falla (fallas "
-                   "repetidas); si es plana, las fallas son al azar; si sube, hay desgaste.")
+        c2.caption("Tasa de falla h(t). Si la curva baja, el riesgo es mayor justo después de una falla; si es plana, "
+                   "el riesgo no cambia con el tiempo; si sube, el riesgo aumenta con el tiempo desde la última falla.")
 
         seccion("Comparación de modelos matemáticos")
         mejor = an.ajustes[0].aic
@@ -1236,7 +1241,7 @@ with tabs[8]:
     with i2:
         autor = st.text_input("Elaborado por", placeholder="Nombre y cargo", key="autor_pdf")
         notas = st.text_area("Notas o conclusiones del responsable (opcional)", height=96, key="notas_pdf",
-                             placeholder="Ej.: se recomienda reforzar el preventivo del horno de fuego directo…")
+                             placeholder="Ej.: observaciones del área de mantenimiento sobre este período…")
     firma = (proceso, tuple(causas), tuple(equipos), horizonte, str(desde), metodo, distribucion, n_sim, confianza,
              meta_mes, presupuesto, meta_total, ventana, tuple(elegidas or []), autor, notas)
     if st.button("Generar informe PDF", type="primary", icon=":material/picture_as_pdf:"):
@@ -1273,13 +1278,13 @@ with tabs[9]:
 |---|---|---|
 | **Monte Carlo** | Técnica que simula miles de futuros posibles a partir del comportamiento histórico. | En lugar de un solo número, da un rango y la probabilidad de cada resultado. |
 | **Escenario más probable (P50)** | La mitad de los futuros simulados quedan por debajo y la otra mitad por encima. | Valor central para planear. |
-| **Rango probable (P10–P90 / P5–P95)** | Intervalo donde cae el resultado real 8 (o 9) de cada 10 veces. | Use el extremo alto para presupuestos conservadores. |
-| **MTBF** | Tiempo medio entre fallas. | Más alto es mejor; mide la confiabilidad. |
-| **MTTR** | Tiempo medio de reparación por falla. | Más bajo es mejor; mide la mantenibilidad. |
-| **Disponibilidad** | Porcentaje del tiempo en que el proceso no está detenido por fallas: MTBF / (MTBF + MTTR). | Indicador global de desempeño de mantenimiento. |
-| **β de Weibull** | Describe cómo cambia el riesgo con el tiempo: < 1 fallas tempranas, ≈ 1 al azar, > 1 desgaste. | Define la estrategia: corregir calidad de reparaciones, monitoreo de condición o preventivo por tiempo. |
-| **η de Weibull** | Vida característica: tiempo en que ya falló el 63 % de las veces. | Referencia para fijar frecuencias de preventivo cuando β > 1. |
-| **Pareto 80/20** | Pocos equipos causan la mayor parte de las horas perdidas. | Concentrar el esfuerzo en esos equipos. |
+| **Rango probable (P10–P90 / P5–P95)** | Intervalo donde cae el resultado 8 (o 9) de cada 10 escenarios simulados. | El extremo alto corresponde a un escenario desfavorable. |
+| **MTBF** | Tiempo medio entre el inicio de una falla y el de la siguiente. | Más alto significa fallas menos frecuentes. |
+| **MTTR** | Duración media de la parada por falla registrada en SAP. | Más bajo significa paradas más cortas. |
+| **Disponibilidad por fallas** | Porcentaje del tiempo calendario (24 h, todos los días) sin parada por avisos de falla de SAP: 1 − MTTR / MTBF. | No incluye paradas programadas, preventivos ni cambios de producto; no equivale a la disponibilidad del OEE. |
+| **β de Weibull** | Describe cómo cambia el riesgo con el tiempo desde la última falla: < 1 baja, ≈ 1 constante, > 1 sube. | Describe el patrón de los datos; no identifica la causa de las fallas. |
+| **η de Weibull** | Vida característica: tiempo en que ya falló el 63 % de las veces. | Escala de tiempo típica entre fallas. |
+| **Pareto 80/20** | Cuántos equipos acumulan el 80 % de las horas perdidas registradas. | Muestra dónde se concentran las horas de parada. |
 | **Validación retrospectiva** | Pronosticar el último año sin verlo y compararlo con la realidad. | Indica cuánto confiar en el pronóstico. |
 """)
     st.markdown(rf"""

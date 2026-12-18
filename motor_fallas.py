@@ -291,7 +291,11 @@ class Analisis:
 
     @property
     def disponibilidad(self) -> float:
-        return self.mtbf_h / (self.mtbf_h + self.mttr_h)
+        """Fracción del tiempo calendario (24 h × 365 d) sin parada por fallas registradas.
+
+        El MTBF se mide de inicio a inicio de avería, así que ya incluye la reparación: 1 − MTTR / MTBF.
+        """
+        return max(0.0, 1 - self.mttr_h / self.mtbf_h) if self.mtbf_h > 0 else float("nan")
 
     @property
     def ultimos_12(self) -> tuple[int, float]:
