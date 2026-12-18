@@ -17,108 +17,105 @@
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@stlite/browser@1.14.0/build/stlite.css" />
   <style>
     html, body {margin: 0; background: #e6ebf1; font-family: Inter, 'Segoe UI', Arial, sans-serif;}
-    #splash {position: fixed; inset: 0; z-index: 9999; display: grid; grid-template-columns: 1.05fr 1fr;
-             background: #1d2d3e; color: #fff; transition: opacity .6s ease, visibility .6s;}
+    #splash {position: fixed; inset: 0; z-index: 9999; display: grid; grid-template-columns: 264px 1fr; background: #e6ebf1;
+             color: #1d2d3e; transition: opacity .5s ease, visibility .5s;}
     #splash.oculto {opacity: 0; visibility: hidden;}
-    .izq {display: flex; flex-direction: column; justify-content: center; padding: 0 7vw;}
-    .marca {display: flex; align-items: center; gap: 14px; margin-bottom: 44px;}
-    .logo {width: 48px; height: 48px; border-radius: 8px; background: #0a6ed1; display: grid; place-items: center;
-           font-weight: 700; font-size: 1.15rem;}
-    .marca small {display: block; color: #9fb4c9; font-size: .72rem; letter-spacing: .14em; text-transform: uppercase;}
-    .marca b {font-size: 1.05rem; font-weight: 600;}
-    h1 {font-size: clamp(1.9rem, 3.4vw, 2.9rem); line-height: 1.12; font-weight: 600; margin: 0 0 14px; max-width: 560px;}
-    h1 span {color: #6fb1f5;}
-    .lead {color: #c3cfdb; font-size: 1rem; line-height: 1.55; max-width: 520px; margin: 0 0 36px;}
-    .barra {height: 6px; background: #2a3d52; border-radius: 3px; overflow: hidden; max-width: 520px;}
-    .barra i {display: block; height: 100%; width: 4%; background: linear-gradient(90deg, #0a6ed1, #4aa3f0);
-              border-radius: 3px; transition: width 1.2s ease;}
-    .pasos {list-style: none; padding: 0; margin: 22px 0 0; max-width: 520px;}
-    .pasos li {display: flex; align-items: center; gap: 12px; padding: 7px 0; color: #6f8399; font-size: .9rem;
-               transition: color .3s;}
-    .pasos li:before {content: ""; width: 16px; height: 16px; border-radius: 50%; border: 2px solid #3b5068; flex: none;
-                      box-sizing: border-box;}
-    .pasos li.activo {color: #fff;}
-    .pasos li.activo:before {border-color: #4aa3f0; border-top-color: transparent; animation: giro .8s linear infinite;}
-    .pasos li.listo {color: #9fb4c9;}
-    .pasos li.listo:before {background: #0a6ed1 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.5l2.5 2.5L12 5.5' stroke='white' stroke-width='2' fill='none'/%3E%3C/svg%3E") center/12px no-repeat; border-color: #0a6ed1;}
-    .nota {margin-top: 26px; font-size: .78rem; color: #6f8399; max-width: 520px;}
-    .der {position: relative; background: #24374b; display: flex; align-items: center; justify-content: center; overflow: hidden;}
-    .tarjeta {width: min(86%, 560px); background: #f3f6f9; border-radius: 10px; padding: 22px 24px 16px; color: #1d2d3e;
-              box-shadow: 0 24px 60px -20px rgba(0,0,0,.55);}
-    .tarjeta .t {font-weight: 600; font-size: .95rem;} .tarjeta .s {font-size: .76rem; color: #556b82; margin: 2px 0 12px;}
-    .kpis {display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px;}
-    .kpi {background: #fff; border-left: 3px solid #0a6ed1; border-radius: 6px; padding: 8px 10px;}
-    .kpi small {display: block; font-size: .66rem; color: #556b82;} .kpi b {font-size: 1.2rem;}
-    .lin {stroke-dasharray: 600; stroke-dashoffset: 600; animation: traza 2.4s ease forwards;}
-    @keyframes traza {to {stroke-dashoffset: 0;}}
-    @keyframes giro {to {transform: rotate(360deg);}}
-    @media (max-width: 860px) {#splash {grid-template-columns: 1fr;} .der {display: none;}}
-    @media (max-width: 560px) {.izq {padding: 36px 22px calc(28px + env(safe-area-inset-bottom)) !important;} .izq h1 {font-size: 1.6rem !important;} .nota {font-size: .72rem;}}
+    /* barra lateral, igual a la de la aplicación */
+    .lat {background: #1d2d3e; padding: 26px 22px; display: flex; flex-direction: column; gap: 12px;}
+    .lat .n1 {color: #fff; font-weight: 600; font-size: 1.05rem;}
+    .lat .n2 {color: #9fb4c9; font-size: .78rem; margin: -8px 0 10px; padding-bottom: 14px; border-bottom: 1px solid #364c63;}
+    .lat .sk {background: #2a3d52;}
+    /* esqueleto del contenido */
+    .cont {padding: 22px 40px; display: flex; flex-direction: column; gap: 14px; overflow: hidden; max-width: 1360px;}
+    .sk {border-radius: 6px; background: #d6dde6; position: relative; overflow: hidden;}
+    .sk::after {content: ""; position: absolute; inset: 0; transform: translateX(-100%);
+                background: linear-gradient(90deg, transparent, rgba(255,255,255,.45), transparent); animation: brillo 1.6s infinite;}
+    .lat .sk::after {background: linear-gradient(90deg, transparent, rgba(255,255,255,.08), transparent);}
+    .tarj {background: #fff; border: 1px solid #c8d1dc; border-radius: 8px; padding: 14px 20px;}
+    .fila {display: flex; gap: 10px;}
+    .kpis {display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px;}
+    .kpis .tarj {height: 118px; background: #f3f6f9; display: flex; flex-direction: column; gap: 10px;}
+    .graf {flex: 1; min-height: 220px; background: #f3f6f9;}
+    @keyframes brillo {to {transform: translateX(100%);}}
+    /* aviso de carga */
+    .aviso {position: fixed; left: calc(132px + 50%); top: 50%; transform: translate(-50%, -50%); width: min(440px, 86vw);
+            background: #fff; border: 1px solid #c8d1dc; border-radius: 8px; box-shadow: 0 8px 28px rgba(29,45,62,.16);
+            padding: 18px 20px 16px;}
+    .aviso .t {font-weight: 600; font-size: .95rem;}
+    .aviso .e {font-size: .85rem; color: #3d5166; margin-top: 10px; display: flex; justify-content: space-between; gap: 10px;}
+    .aviso .e span:last-child {color: #6a7d91; white-space: nowrap;}
+    .barra {height: 4px; background: #e1e7ee; border-radius: 2px; overflow: hidden; margin-top: 8px;}
+    .barra i {display: block; height: 100%; width: 4%; background: #0a6ed1; transition: width 1.2s ease;}
+    .aviso p {margin: 12px 0 0; font-size: .76rem; color: #6a7d91; line-height: 1.45;}
+    @media (max-width: 860px) {
+      #splash {grid-template-columns: 1fr;} .lat {display: none;}
+      .cont {padding: 16px 12px;} .kpis {grid-template-columns: 1fr 1fr;} .kpis .tarj:nth-child(n+5) {display: none;}
+      .aviso {left: 50%;}
+    }
   </style>
 </head>
 <body>
   <div id="splash">
-    <div class="izq">
-      <div class="marca"><div class="logo">MC</div><div><small>Confiabilidad · Monte Carlo</small><b>Pronóstico de fallas</b></div></div>
-      <h1>Anticipe las fallas de cada línea <span>antes de que ocurran</span></h1>
-      <p class="lead">Miles de futuros simulados a partir de los avisos reales de SAP: cuántas fallas y horas de parada esperar,
-        qué equipos atender primero y con qué probabilidad se cumplen las metas.</p>
-      <div class="barra"><i id="progreso"></i></div>
-      <ul class="pasos" id="pasos">
-        <li>Preparando el motor de cálculo</li>
-        <li>Cargando librerías estadísticas</li>
-        <li>Leyendo los avisos de falla</li>
-        <li>Simulando escenarios Monte Carlo</li>
-      </ul>
-      <p class="nota">La primera carga tarda 1–2 minutos porque el cálculo se ejecuta en su propio navegador.
-        Las siguientes visitas son más rápidas. Sus datos no salen de este equipo.</p>
-    </div>
-    <div class="der">
-      <div class="tarjeta">
-        <div class="t">Escenarios de fallas por mes</div>
-        <div class="s">Real · pronóstico para planear · rango de escenarios</div>
-        <div class="kpis">
-          <div class="kpi"><small>Fallas esperadas</small><b>—</b></div>
-          <div class="kpi"><small>Horas de parada</small><b>—</b></div>
-          <div class="kpi"><small>Disponibilidad</small><b>—</b></div>
-        </div>
-        <svg viewBox="0 0 500 200" width="100%">
-          <rect x="300" y="0" width="200" height="190" fill="rgba(10,110,209,.08)" />
-          <g stroke="#e1e7ee"><line x1="0" y1="50" x2="500" y2="50"/><line x1="0" y1="100" x2="500" y2="100"/><line x1="0" y1="150" x2="500" y2="150"/></g>
-          <path class="lin" d="M300 110 L340 60 L380 95 L420 50 L460 80 L500 40" stroke="#1b9aaa" stroke-width="1.5" fill="none" opacity=".7" style="animation-delay:.6s"/>
-          <path class="lin" d="M300 110 L340 90 L380 120 L420 85 L460 110 L500 95" stroke="#5b6fd6" stroke-width="1.5" fill="none" opacity=".7" style="animation-delay:.8s"/>
-          <path class="lin" d="M300 110 L340 140 L380 125 L420 155 L460 135 L500 160" stroke="#c0392b" stroke-width="1.5" fill="none" opacity=".7" style="animation-delay:1s"/>
-          <path class="lin" d="M0 120 L40 160 L80 95 L120 130 L160 70 L200 125 L240 90 L270 140 L300 110" stroke="#1d2d3e" stroke-width="3" fill="none"/>
-          <path class="lin" d="M300 110 L340 104 L380 108 L420 102 L460 106 L500 103" stroke="#111" stroke-width="2.5" stroke-dasharray="7 5" fill="none" style="animation-delay:1.2s"/>
-        </svg>
+    <aside class="lat">
+      <div class="n1">Pronóstico de fallas</div>
+      <div class="n2">Mantenimiento · Confiabilidad</div>
+      <div class="sk" style="height:12px;width:40%"></div><div class="sk" style="height:34px"></div>
+      <div class="sk" style="height:12px;width:55%;margin-top:8px"></div><div class="sk" style="height:34px"></div>
+      <div class="sk" style="height:12px;width:48%;margin-top:8px"></div><div class="sk" style="height:34px"></div>
+    </aside>
+    <main class="cont">
+      <div class="fila">
+        <div class="sk" style="height:30px;width:130px"></div><div class="sk" style="height:30px;width:70px"></div>
+        <div class="sk" style="height:30px;width:70px"></div><div class="sk" style="height:30px;width:70px"></div>
       </div>
+      <div class="tarj">
+        <div class="sk" style="height:11px;width:240px"></div>
+        <div class="sk" style="height:24px;width:min(420px,70%);margin-top:10px"></div>
+        <div class="fila" style="margin-top:16px"><div class="sk" style="height:30px;flex:1"></div><div class="sk" style="height:30px;flex:1"></div>
+          <div class="sk" style="height:30px;flex:1"></div><div class="sk" style="height:30px;flex:1"></div></div>
+      </div>
+      <div class="kpis">
+        <div class="tarj"><div class="sk" style="height:11px;width:60%"></div><div class="sk" style="height:26px;width:45%"></div><div class="sk" style="height:30px"></div></div>
+        <div class="tarj"><div class="sk" style="height:11px;width:60%"></div><div class="sk" style="height:26px;width:45%"></div><div class="sk" style="height:30px"></div></div>
+        <div class="tarj"><div class="sk" style="height:11px;width:60%"></div><div class="sk" style="height:26px;width:45%"></div><div class="sk" style="height:30px"></div></div>
+        <div class="tarj"><div class="sk" style="height:11px;width:60%"></div><div class="sk" style="height:26px;width:45%"></div><div class="sk" style="height:30px"></div></div>
+        <div class="tarj"><div class="sk" style="height:11px;width:60%"></div><div class="sk" style="height:26px;width:45%"></div><div class="sk" style="height:30px"></div></div>
+      </div>
+      <div class="tarj graf"></div>
+    </main>
+    <div class="aviso" role="status" aria-live="polite">
+      <div class="t">Preparando el pronóstico</div>
+      <div class="e"><span id="etapa">Iniciando el motor de cálculo</span><span id="paso">1 de 4</span></div>
+      <div class="barra"><i id="progreso"></i></div>
+      <p>La primera vez tarda 1–2 minutos: el cálculo corre en este navegador y los datos no salen del equipo.
+        Las visitas siguientes cargan más rápido.</p>
     </div>
   </div>
   <div id="root"></div>
   <script>
-    const pasos = [...document.querySelectorAll("#pasos li")];
+    const etapas = ["Iniciando el motor de cálculo", "Cargando librerías estadísticas",
+                    "Leyendo los avisos de falla", "Simulando escenarios"];
+    const tiempos = [0, 9000, 30000, 55000];           // avance estimado de cada etapa (ms)
     const barra = document.getElementById("progreso");
-    const tiempos = [0, 9000, 30000, 55000];        // avance estimado de cada etapa (ms)
     const marcar = (i) => {
-      pasos.forEach((li, j) => li.className = j < i ? "listo" : (j === i ? "activo" : ""));
+      document.getElementById("etapa").textContent = etapas[i];
+      document.getElementById("paso").textContent = `${i + 1} de ${etapas.length}`;
       barra.style.width = `${Math.min(92, 8 + i * 24)}%`;
     };
     const relojes = tiempos.map((t, i) => setTimeout(() => marcar(i), t));
-    let lento = setInterval(() => {                     // avance suave dentro de la etapa
+    const lento = setInterval(() => {                  // avance suave dentro de cada etapa
       const w = parseFloat(barra.style.width || "4");
       if (w < 92) barra.style.width = `${w + 0.6}%`;
     }, 1500);
-
     const listo = () => {
       relojes.forEach(clearTimeout); clearInterval(lento);
-      pasos.forEach((li) => li.className = "listo");
+      document.getElementById("etapa").textContent = "Listo";
       barra.style.width = "100%";
-      setTimeout(() => document.getElementById("splash").classList.add("oculto"), 450);
+      setTimeout(() => document.getElementById("splash").classList.add("oculto"), 350);
     };
     new MutationObserver((_, obs) => {
       if (document.querySelector('[data-testid="stMetric"]')) { obs.disconnect(); setTimeout(listo, 600); }
     }).observe(document.getElementById("root"), { childList: true, subtree: true });
-
   </script>
   <script type="module">
     import { mount } from "https://cdn.jsdelivr.net/npm/@stlite/browser@1.14.0/build/stlite.js";
