@@ -347,8 +347,8 @@ def validar(df: pd.DataFrame, corte: pd.Timestamp, cfg: dict) -> pd.DataFrame:
 
 
 @st.cache_data(show_spinner="Calculando el riesgo de cada equipo…", max_entries=32)
-def riesgo(df: pd.DataFrame, corte: pd.Timestamp, ventana: int, desde: pd.Timestamp) -> pd.DataFrame:
-    return mf.riesgo_equipos(df, corte, ventana, desde)
+def riesgo(df: pd.DataFrame, corte: pd.Timestamp, ventana: int, desde: pd.Timestamp, tope: float | None) -> pd.DataFrame:
+    return mf.riesgo_equipos(df, corte, ventana, desde, tope_parada_h=tope)
 
 
 # ── Barra lateral (contenedores en orden de presentación) ──────────────────
@@ -425,8 +425,10 @@ with caja_avanzado:
     modelo_parada = st.radio("Duración de cada parada", key="parada", options=["lognormal", "empirico"],
                              horizontal=True, format_func={"lognormal": "Modelada", "empirico": "Histórica"}.get)
     pct_parada = st.select_slider("Ignorar paradas atípicas por encima de", [90.0, 95.0, 97.5, 99.0, 99.5, 100.0],
-                                  value=99.0, format_func=lambda v: "No ignorar" if v == 100 else f"P{v:g}",
-                                  help="Descarta avisos con duraciones irreales (p. ej. avisos que quedaron abiertos meses).")
+                                  value=100.0, format_func=lambda v: "No ignorar" if v == 100 else f"P{v:g}",
+                                  help="Por defecto se usan todas las paradas. Descarte las más largas solo si sabe que "
+                                       "son errores de registro (p. ej. avisos que quedaron abiertos): las paradas largas "
+                                       "reales pesan mucho en el total de horas.")
     n_sim = st.select_slider("Escenarios simulados", key="n_sim", options=[1000, 2000, 5000, 10000, 20000], value=5000)
     confianza = st.radio("Nivel de confianza de los rangos", key="confianza", options=[80, 90],
                          format_func=lambda c: f"{c} %", horizontal=True)
@@ -462,7 +464,9 @@ except ValueError as e:
 sim = an.sim
 tot_f, tot_h = sim.fallas.sum(1), sim.horas.sum(1)
 ult_f, _ = an.ultimos_12
-rq = riesgo(unidad, CORTE, ventana, pd.Timestamp(desde))
+_dur_pos = unidad["duracion_h"][unidad["duracion_h"] > 0]
+tope_parada = None if pct_parada >= 100 or _dur_pos.empty else float(np.percentile(_dur_pos, pct_parada))
+rq = riesgo(unidad, CORTE, ventana, pd.Timestamp(desde), tope_parada)
 
 # ── Encabezado y resumen ejecutivo ─────────────────────────────────────────
 
@@ -518,7 +522,7 @@ k[0].metric("Fallas esperadas", num(tot_f.mean()),
             chart_data=reciente["fallas"].tolist(), chart_type="bar",
             help=f"Número total de fallas pronosticadas en los próximos {horizonte} meses. El minigráfico muestra las fallas reales de los últimos 24 meses.")
 k[1].metric("Horas de parada", f"{num(tot_h.mean())} h",
-            f"Peor caso {num(np.percentile(tot_h, HI))} h", **neutro,
+            f"Escenario alto (P{HI}): {num(np.percentile(tot_h, HI))} h", **neutro,
             chart_data=reciente["horas"].round(1).tolist(), chart_type="bar",
             help=f"Tiempo total que el proceso estaría detenido por fallas en {horizonte} meses.")
 k[2].metric("Una falla cada", f"{num(an.mtbf_h / 24, 1)} días", f"MTBF = {num(an.mtbf_h, 1)} h", **neutro,
@@ -526,7 +530,9 @@ k[2].metric("Una falla cada", f"{num(an.mtbf_h / 24, 1)} días", f"MTBF = {num(a
             help="Tiempo medio entre fallas (MTBF). Más alto es mejor. El minigráfico muestra los días entre fallas de cada uno de los últimos 24 meses.")
 k[3].metric("Cada falla detiene", f"{num(an.mttr_h, 1)} h", f"MTTR · mediana {num(np.median(an.paradas), 1)} h", **neutro,
             chart_data=serie_mttr, chart_type="area",
-            help="Tiempo medio de reparación (MTTR). Más bajo es mejor. La mediana muestra el caso típico.")
+            help="Horas de parada promedio por falla (MTTR), calculadas con la duración de parada de los avisos de SAP. "
+                 "La mediana muestra el caso típico: es menor que el promedio porque unas pocas paradas largas "
+                 "elevan la media.")
 k[4].metric("Disponibilidad por fallas", pct(an.disponibilidad, 1), "Tiempo calendario sin parada", **neutro,
             chart_data=serie_disp, chart_type="area",
             help="Porcentaje del tiempo calendario (24 h, todos los días) en que la línea no estuvo detenida por un "
@@ -699,8 +705,8 @@ def ficha_equipo(eq: str) -> None:
     st.markdown(
         f"Falló **{num(len(hist_eq))} veces** desde {nv.mes(hist_eq['inicio'].iloc[0])}; la última fue el "
         f"**{hist_eq['inicio'].iloc[-1]:%d/%m/%Y}** (hace {num(f['Días sin falla'])} días). Con su patrón, la probabilidad "
-        f"de que vuelva a fallar en los próximos {ventana} días es **{pct(f['Prob. falla'])}**, con "
-        f"**{_f(f['Horas esperadas'], 1, ' h')}** de parada esperadas.")
+        f"de que vuelva a fallar en los próximos {ventana} días es **{pct(f['Prob. falla'])}**; en promedio se esperan "
+        f"**{_f(f['Fallas esperadas'], 2)} fallas** y **{_f(f['Horas esperadas'], 1, ' h')}** de parada en ese lapso.")
     fig = go.Figure()
     for i, (causa, g) in enumerate(hist_eq.groupby("causa")):
         fig.add_scatter(x=g["inicio"], y=g["duracion_h"], mode="markers", name=str(causa).capitalize(),
@@ -804,7 +810,8 @@ with tabs[1]:
     n80 = int((acum < 0.8).sum() + 1)
     conclusion("info", nv.lectura_equipos(rq, ventana, n80))
     r1, r2, r3 = st.columns(3)
-    r1.metric(f"Fallas esperadas en {ventana} días", num(rq["Prob. falla"].sum(), 1), border=True)
+    r1.metric(f"Fallas esperadas en {ventana} días", num(rq["Fallas esperadas"].sum(), 1), border=True,
+              help="Suma del número esperado de fallas de cada equipo en la ventana.")
     r2.metric("Equipos con más de 50 % de probabilidad", num((rq["Prob. falla"] > .5).sum()), border=True)
     r3.metric(f"Horas de parada esperadas en {ventana} días", f"{num(rq['Horas esperadas'].sum())} h", border=True)
     b1, b2 = st.columns([1, 1.3])
@@ -815,7 +822,7 @@ with tabs[1]:
     b2.selectbox("Abrir la ficha de un equipo", opciones_eq, key="ficha_eq", on_change=_desde_selector_equipo,
                  placeholder="Elija un equipo, o haga clic en la tabla o en el gráfico")
     vista = rq[rq["Equipo"].str.contains(filtro, case=False, regex=False)] if filtro else rq
-    vista = vista[["Equipo", "Prob. falla", "Horas esperadas", "Fallas", "Días sin falla", "MTBF (d)", "MTTR (h)",
+    vista = vista[["Equipo", "Prob. falla", "Fallas esperadas", "Horas esperadas", "Fallas", "Días sin falla", "MTBF (d)", "MTTR (h)",
                    "Horas parada", "Causa principal", "Última falla", "Modelo"]].reset_index(drop=True)
     st.session_state["_lista_eq"] = vista["Equipo"].tolist()
     st.caption("Marque la casilla de una fila para abrir la ficha del equipo: historial de fallas, causas y últimos avisos.")
@@ -823,8 +830,10 @@ with tabs[1]:
                  selection_mode="single-row", column_config={
         "Prob. falla": st.column_config.ProgressColumn(f"Prob. de fallar en {ventana} d", format="percent",
                                                        min_value=0, max_value=1),
+        "Fallas esperadas": st.column_config.NumberColumn(f"Fallas esperadas en {ventana} d", format="%.2f",
+                                                          help="Número medio de fallas en la ventana; puede ser mayor que 1."),
         "Horas esperadas": st.column_config.NumberColumn("Horas de parada esperadas", format="%.1f h",
-                                                         help="Probabilidad de fallar × duración media de su reparación."),
+                                                         help="Fallas esperadas × horas de parada promedio por falla del equipo."),
         "Fallas": st.column_config.NumberColumn("Fallas en el historial"),
         "Días sin falla": st.column_config.NumberColumn(format="%.0f", help="Días desde su última falla."),
         "MTBF (d)": st.column_config.NumberColumn("Falla cada (días)", format="%.1f"),
@@ -836,7 +845,8 @@ with tabs[1]:
     como_leer(
         "- **Prob. de fallar**: qué tan probable es que el equipo falle en la ventana, considerando cuántos días lleva "
         "sin fallar y su patrón histórico.\n"
-        "- **Horas de parada esperadas**: combina probabilidad e impacto (probabilidad × reparación media).\n"
+        "- **Fallas esperadas**: número medio de fallas en la ventana. Un equipo que falla seguido puede esperar más de una.\n"
+        "- **Horas de parada esperadas**: fallas esperadas × horas de parada promedio por falla del equipo.\n"
         "- Un equipo puede tener probabilidad baja pero aparecer arriba si cada falla suya detiene la línea muchas horas.")
     n_top, largo = (10, 22) if MOVIL else (15, 42)
     top15 = top.head(n_top).iloc[::-1]
@@ -992,7 +1002,8 @@ with tabs[4]:
                       help="Ej.: 30 % significa que el plan evitaría 3 de cada 10 fallas de lo elegido.")
     red_t = p2.slider("Reducción del tiempo de reparación en lo elegido", 0, 80, 0, 5, format="%d %%", key="plan_mttr",
                       help="Ej.: 20 % significa que cada reparación de lo elegido duraría un 20 % menos.")
-    ini_plan = p2.select_slider("El plan empieza a dar efecto en", options=list(range(len(sim.meses))),
+    primer_mes_plan = 1 if an.mes_en_curso else 0       # lo ya registrado en el mes en curso no se puede evitar
+    ini_plan = p2.select_slider("El plan empieza a dar efecto en", options=list(range(primer_mes_plan, len(sim.meses))),
                                 value=min(1, len(sim.meses) - 1), key=f"plan_ini_{alcance}",
                                 format_func=lambda i: nv.mes(sim.meses[i]).capitalize())
     costo = p2.number_input("Costo de una hora de parada (opcional)", min_value=0, value=0, step=100, key="plan_costo",
@@ -1290,15 +1301,19 @@ with tabs[9]:
     st.markdown(rf"""
 #### Cómo se calcula
 1. **Datos.** Cada aviso de SAP con parada es una falla. Se combina fecha y hora de inicio; las fallas simultáneas se
-   separan un minuto para no perder ninguna. Se descartan duraciones atípicas por encima del percentil elegido (hoy P{pct_parada:g}).
+   separan un minuto para no perder ninguna. {"Se usan todas las duraciones de parada registradas." if pct_parada >= 100 else f"Se descartan las duraciones por encima del percentil P{pct_parada:g}."}
 2. **Tiempo entre fallas.** Se mide el tiempo entre cada falla y la siguiente en la selección y se ajustan cuatro modelos
    (Weibull, Gamma, Lognormal, Exponencial). Se usa el de menor AIC.
 3. **Simulación.** Desde la última falla real se encadenan tiempos aleatorios del modelo hasta cubrir el horizonte, y se
    cuentan las fallas de cada mes. A cada falla se le asigna una duración aleatoria. Se repite {num(n_sim)} veces.
 4. **Métodos alternativos** (Ajustes avanzados): *bootstrap* remuestrea los tiempos reales sin suponer un modelo;
    *Poisson-Gamma* simula directamente el número de fallas de cada mes, respetando que hay meses buenos y malos.
-5. **Riesgo por equipo.** Probabilidad de fallar en la ventana dado el tiempo que lleva sin fallar:
-   $P = 1 - R(t+w)/R(t)$, con Weibull propio si el equipo tiene 7 o más fallas.
+5. **Riesgo por equipo.** Probabilidad de fallar en la ventana dado el tiempo $t$ que lleva sin fallar:
+   $P = 1 - R(t+w)/R(t)$, con Weibull propio si el equipo tiene 7 o más fallas; si no, tasa constante
+   $P = 1 - e^{{-\lambda w}}$. El número esperado de fallas en la ventana se obtiene simulando sus fallas sucesivas
+   (o $\lambda w$ con tasa constante), y las horas esperadas son ese número por las horas promedio de parada del equipo.
+6. **Indicadores.** MTBF = promedio del tiempo entre inicios de fallas consecutivas. MTTR = horas de parada
+   promedio por falla. Disponibilidad por fallas = $1 - \text{{MTTR}}/\text{{MTBF}}$.
 
 #### Limitaciones
 - Supone que la operación y el mantenimiento seguirán como en el período analizado. Si hubo cambios importantes,

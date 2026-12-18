@@ -31,7 +31,7 @@ SECCIONES = {
     "kpi": "Indicadores clave",
     "escenarios": "Escenarios Monte Carlo (fallas y horas)",
     "tabla": "Pronóstico mes a mes (tabla)",
-    "equipos": "Equipos prioritarios",
+    "equipos": "Riesgo por equipo",
     "causas": "Causas de falla",
     "metas": "Cumplimiento de metas",
     "validacion": "Validación del modelo",
@@ -387,7 +387,7 @@ def generar(c: dict, secciones: list[str]) -> bytes:
         pdf.titulo("Indicadores clave", f"Próximos {hz} meses")
         pdf.kpis([
             ("Fallas esperadas", num(tot_f.mean()), f"Rango {num(np.percentile(tot_f, lo))}–{num(np.percentile(tot_f, hi))}"),
-            ("Horas de parada", f"{num(tot_h.mean())} h", f"Peor caso {num(np.percentile(tot_h, hi))} h"),
+            ("Horas de parada", f"{num(tot_h.mean())} h", f"Escenario alto (P{hi}): {num(np.percentile(tot_h, hi))} h"),
             ("Una falla cada", f"{num(an.mtbf_h / 24, 1)} d", f"MTBF {num(an.mtbf_h, 1)} h"),
             ("Cada falla detiene", f"{num(an.mttr_h, 1)} h", "MTTR"),
             ("Disponibilidad por fallas", pct(an.disponibilidad, 1), "1 − MTTR/MTBF, tiempo calendario"),
@@ -422,15 +422,16 @@ def generar(c: dict, secciones: list[str]) -> bytes:
     if "equipos" in secciones and len(c["rq"]):
         rq = c["rq"]
         pdf.add_page()
-        pdf.titulo("Equipos prioritarios", f"Probabilidad de fallar en los próximos {c['ventana']} días y horas perdidas")
+        pdf.titulo("Riesgo por equipo", f"Probabilidad y número esperado de fallas en los próximos {c['ventana']} días")
         pdf.recuadro(c["lectura_equipos"])
-        tb = rq.head(15)[["Equipo", "Prob. falla", "Horas esperadas", "Fallas", "Días sin falla", "MTTR (h)", "Causa principal"]].copy()
+        tb = rq.head(15)[["Equipo", "Prob. falla", "Fallas esperadas", "Horas esperadas", "Días sin falla", "MTTR (h)", "Causa principal"]].copy()
         tb["Equipo"] = tb["Equipo"].map(lambda e: e if len(e) <= 44 else e[:42] + "…")
         tb["Prob. falla"] = tb["Prob. falla"].map(pct)
+        tb["Fallas esperadas"] = tb["Fallas esperadas"].map(lambda v: num(v, 2))
         tb["Horas esperadas"] = tb["Horas esperadas"].map(lambda v: f"{num(v, 1)} h")
         tb["Días sin falla"] = tb["Días sin falla"].map(lambda v: num(v))
         tb["MTTR (h)"] = tb["MTTR (h)"].map(lambda v: num(v, 1))
-        tb.columns = ["Equipo", "Prob. fallar", "Horas esperadas", "Fallas", "Días sin falla", "MTTR (h)", "Causa principal"]
+        tb.columns = ["Equipo", "Prob. fallar", "Fallas esp.", "Horas esperadas", "Días sin falla", "MTTR (h)", "Causa principal"]
         pdf.tabla(tb, (60, 17, 20, 13, 17, 15, 38), tam=6.8)
         pdf.titulo("Pareto de horas perdidas", "Los 15 equipos con más horas de parada en el historial", reservar=100)
         pdf.imagen(graf_pareto(rq), 180, 95)

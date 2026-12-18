@@ -153,14 +153,6 @@ def ajustar_distribuciones(x: np.ndarray) -> list[Ajuste]:
     return sorted(ajustes, key=lambda a: a.aic)
 
 
-def interpretar_beta(beta: float) -> str:
-    if beta < 0.95:
-        return "Mortalidad infantil: la tasa de falla decrece; revisar calidad de reparaciones y arranques."
-    if beta <= 1.05:
-        return "Fallas aleatorias: tasa constante; el preventivo por tiempo aporta poco, conviene el predictivo."
-    return "Desgaste: la tasa de falla crece con el tiempo; el preventivo por tiempo es efectivo."
-
-
 def serie_mensual(df: pd.DataFrame, corte: pd.Timestamp) -> pd.DataFrame:
     inicio = df["inicio"].min().to_period("M").to_timestamp()
     meses = pd.date_range(inicio, corte.to_period("M").to_timestamp(), freq="MS")
@@ -181,7 +173,7 @@ class ConfigSim:
     horizonte: int = 12
     semilla: int = 42
     modelo_parada: str = "lognormal"
-    percentil_parada: float = 99.0
+    percentil_parada: float = 100.0   # 100 = usar todas las paradas registradas
 
 
 @dataclass
@@ -207,11 +199,14 @@ class ResultadoSim:
 
 
 def _muestreador_parada(paradas: np.ndarray, modelo: str, rng: np.random.Generator):
+    """Duración de cada falla simulada. Respeta la fracción de avisos sin tiempo de parada (duración 0)."""
     if modelo == "empirico":
         return lambda n: rng.choice(paradas, size=n)
-    s, _, escala = stats.lognorm.fit(paradas, floc=0)
-    tope = paradas.max()
-    return lambda n: np.minimum(rng.lognormal(np.log(escala), s, size=n), tope)
+    positivas = paradas[paradas > 0]
+    p_cero = 1 - len(positivas) / len(paradas)
+    s, _, escala = stats.lognorm.fit(positivas, floc=0)
+    tope = positivas.max()
+    return lambda n: np.minimum(rng.lognormal(np.log(escala), s, size=n), tope) * (rng.uniform(size=n) >= p_cero)
 
 
 def _residual_parametrico(dist, edad: float, rng: np.random.Generator):
@@ -287,6 +282,7 @@ class Analisis:
 
     @property
     def mttr_h(self) -> float:
+        """Horas de parada promedio por falla (incluye los avisos sin parada, con duración 0)."""
         return float(self.paradas.mean())
 
     @property
@@ -312,10 +308,10 @@ def analizar_unidad(df: pd.DataFrame, corte: pd.Timestamp, cfg: ConfigSim) -> An
         raise ValueError("Se necesitan al menos 6 fallas en la selección para pronosticar. Amplíe los filtros.")
     tbf = tiempos_entre_fallas(df["inicio"])
     dur = df["duracion_h"].to_numpy(dtype=float)
-    dur = dur[np.isfinite(dur) & (dur > 0)]
-    if len(dur) == 0:
+    dur = dur[np.isfinite(dur) & (dur >= 0)]
+    if not (dur > 0).any():
         raise ValueError("La selección no tiene duraciones de parada válidas.")
-    paradas = dur[dur <= np.percentile(dur, cfg.percentil_parada)]
+    paradas = dur if cfg.percentil_parada >= 100 else dur[dur <= np.percentile(dur[dur > 0], cfg.percentil_parada)]
 
     ajustes = ajustar_distribuciones(tbf)
     ajuste = None
@@ -387,42 +383,70 @@ def backtest(df: pd.DataFrame, corte: pd.Timestamp, cfg: ConfigSim, meses: int =
     }, index=real.index)
 
 
+def _fallas_esperadas_weibull(c: float, eta: float, edad: float, ventana: float, rng: np.random.Generator,
+                              n: int = 4000, max_pasos: int = 500) -> float:
+    """Número esperado de fallas en la ventana para un proceso de renovación Weibull que lleva `edad` días sin fallar."""
+    u = rng.uniform(size=n)
+    t = eta * ((edad / eta) ** c - np.log(u)) ** (1 / c) - edad      # vida residual
+    cuenta = np.zeros(n)
+    vivos = t <= ventana
+    for _ in range(max_pasos):
+        if not vivos.any():
+            break
+        cuenta += vivos
+        t = np.where(vivos, t + eta * rng.weibull(c, size=n), t)
+        vivos = vivos & (t <= ventana)
+    return float(cuenta.mean())
+
+
 def riesgo_equipos(df: pd.DataFrame, fecha_ref: pd.Timestamp, ventana_dias: int,
-                   desde: pd.Timestamp | None = None, min_weibull: int = 6) -> pd.DataFrame:
-    """Probabilidad condicional de falla de cada equipo en la ventana, dado el tiempo desde su última falla."""
+                   desde: pd.Timestamp | None = None, min_weibull: int = 6, tope_parada_h: float | None = None,
+                   semilla: int = 42) -> pd.DataFrame:
+    """Riesgo de cada equipo en la ventana, dado el tiempo que lleva sin fallar.
+
+    Prob. falla: probabilidad de al menos una falla. Fallas esperadas: número medio de fallas en la ventana.
+    Horas esperadas: fallas esperadas × horas de parada promedio por falla del equipo.
+    """
     desde = df["inicio"].min() if desde is None else desde
+    rng = np.random.default_rng(semilla)
     filas = []
     for equipo, g in df.groupby("equipo", sort=False):
         n = len(g)
         ultima, primera = g["inicio"].max(), g["inicio"].min()
         t = max((fecha_ref - ultima) / pd.Timedelta(days=1), 0.0)
         tbf = tiempos_entre_fallas(g["inicio"]) if n > 1 else np.array([])
-        modelo, prob = None, None
+        modelo, prob, esperadas = None, None, None
         if len(tbf) >= min_weibull:
             with np.errstate(all="ignore"):
                 c, _, eta = stats.weibull_min.fit(tbf, floc=0)
             if np.isfinite(c) and 0.2 <= c <= 10:
                 r_t = stats.weibull_min.sf(t, c, scale=eta)
                 prob = 1.0 if r_t < 1e-12 else 1 - stats.weibull_min.sf(t + ventana_dias, c, scale=eta) / r_t
+                esperadas = _fallas_esperadas_weibull(c, eta, t, ventana_dias, rng)
                 modelo = f"Weibull β={c:.2f}"
         if prob is None:
             periodo = max((fecha_ref - min(desde, primera)) / pd.Timedelta(days=1), ventana_dias)
-            prob = 1 - np.exp(-n / periodo * ventana_dias)
+            tasa = n / periodo
+            prob = 1 - np.exp(-tasa * ventana_dias)
+            esperadas = tasa * ventana_dias
             modelo = "Exponencial"
-        dur = g["duracion_h"].clip(lower=0)
-        mttr = float(dur.mean()) if dur.notna().any() else 0.0
+        dur = g["duracion_h"].clip(lower=0).dropna()
+        if tope_parada_h is not None:
+            dur = dur[dur <= tope_parada_h]
+        mttr = float(dur.mean()) if len(dur) else 0.0
         filas.append({
             "Equipo": equipo,
             "Proceso": ", ".join(sorted(g["Proceso"].unique())),
             "Fallas": n,
             "MTBF (d)": float(tbf.mean()) if len(tbf) else np.nan,
             "MTTR (h)": mttr,
-            "Horas parada": float(dur.sum()),
+            "Horas parada": float(g["duracion_h"].clip(lower=0).sum()),
             "Última falla": ultima,
             "Días sin falla": t,
             "Modelo": modelo,
             "Prob. falla": float(prob),
-            "Horas esperadas": float(prob) * mttr,
+            "Fallas esperadas": float(esperadas),
+            "Horas esperadas": float(esperadas) * mttr,
             "Causa principal": g["causa"].mode().iat[0],
         })
     out = pd.DataFrame(filas)

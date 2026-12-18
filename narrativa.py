@@ -196,7 +196,7 @@ def lectura_equipos(rq: pd.DataFrame, ventana: int, n80: int) -> str:
         f"**Mayor impacto esperado** (probabilidad × horas que dura su reparación): "
         f"{lista(impacto, 'Horas esperadas', lambda v: num(v, 1) + ' h esperadas')}. "
         f"La tabla está ordenada por este criterio.\n\n"
-        f"Se esperan en total **{num(rq['Prob. falla'].sum(), 1)} fallas** entre todos los equipos. "
+        f"Se esperan en total **{num(rq['Fallas esperadas'].sum(), 1)} fallas** entre todos los equipos. "
         f"Además, **{n80} equipos concentran el 80 % de las horas perdidas** en el historial."
     )
 
@@ -207,7 +207,10 @@ def lectura_causas(df: pd.DataFrame) -> str:
     c, nc = causas.index[0], causas.iloc[0]
     sint = df[df["causa"] == c]["sintoma"].value_counts()
     horas = df.groupby("causa")["duracion_h"].sum().sort_values(ascending=False)
-    por_mes = df.groupby(df["inicio"].dt.month).size() / df["inicio"].dt.year.nunique()
+    # promedio por mes del año: fallas de ese mes / veces que ese mes aparece en el período observado
+    observados = pd.period_range(df["inicio"].min(), df["inicio"].max(), freq="M").month
+    veces = pd.Series(observados).value_counts()
+    por_mes = (df.groupby(df["inicio"].dt.month).size() / veces).dropna()
     pico = int(por_mes.idxmax())
     texto = (
         f"**{c}** explica el **{pct(nc / total)}** de las fallas; dentro de ese grupo el síntoma más común es "
