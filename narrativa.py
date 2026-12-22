@@ -1,6 +1,8 @@
 """Textos dinámicos en lenguaje sencillo a partir de los resultados del pronóstico."""
 from __future__ import annotations
 
+import re
+
 import numpy as np
 import pandas as pd
 
@@ -22,16 +24,27 @@ def mes(ts: pd.Timestamp) -> str:
     return f"{MESES[ts.month - 1]} {ts.year}"
 
 
-def tendencia(pronostico_anual: float, real_12m: float) -> tuple[str, str, float]:
-    """(tono, etiqueta, cambio relativo)."""
-    if real_12m <= 0:
-        return "info", "Sin referencia", 0.0
-    cambio = pronostico_anual / real_12m - 1
-    if cambio > 0.05:
-        return "warning", "Empeora", cambio
-    if cambio < -0.05:
-        return "success", "Mejora", cambio
-    return "info", "Estable", cambio
+def equipo(nombre: str) -> str:
+    """Nombre del equipo sin el código SAP entre corchetes, para los textos."""
+    return re.sub(r"\s*\[[^\]]*\]\s*$", "", str(nombre)) or str(nombre)
+
+
+def tendencia(actual: float, anterior: float | None) -> tuple[str, str, float]:
+    """(tono, etiqueta, cambio relativo) de los últimos 12 meses frente a los 12 anteriores, ambos reales."""
+    if not anterior:
+        return "info", "Sin 12 meses previos para comparar", 0.0
+    cambio = actual / anterior - 1
+    if cambio > 0.10:
+        return "warning", f"{pct(cambio)} más fallas que los 12 meses previos", cambio
+    if cambio < -0.10:
+        return "success", f"{pct(-cambio)} menos fallas que los 12 meses previos", cambio
+    return "info", "Similar a los 12 meses previos", cambio
+
+
+def _frente(actual: float, anterior: float, unidad: str) -> str:
+    c = actual / anterior - 1 if anterior else 0.0
+    rel = "igual que" if abs(c) < 0.005 else f"{pct(abs(c))} {'más' if c > 0 else 'menos'} que"
+    return f"**{num(actual)} {unidad}**, {rel} en los 12 meses previos ({num(anterior)})"
 
 
 def patron_falla(beta: float) -> str:
@@ -48,47 +61,38 @@ def patron_falla(beta: float) -> str:
 
 
 def resumen_ejecutivo(nombre: str, horizonte: int, inicio: pd.Timestamp, fin: pd.Timestamp, conf: int,
-                      fallas: np.ndarray, horas: np.ndarray, lo: int, hi: int, real_12m: int,
-                      mtbf_h: float, mttr_h: float, beta: float | None,
-                      causa: tuple[str, float] | None, equipo: tuple[str, float] | None) -> tuple[str, str, str]:
-    """Devuelve (tono, etiqueta de tendencia, texto markdown)."""
-    media = fallas.mean()
-    anual = media * 12 / horizonte
-    tono, etiqueta, cambio = tendencia(anual, real_12m)
-    por_mes = media / horizonte
-    h_media, h_alta = horas.mean(), np.percentile(horas, hi)
+                      fallas: np.ndarray, horas: np.ndarray, lo: int, hi: int, actual: dict, anterior: dict | None,
+                      base: str, rq: pd.DataFrame, ventana: int, causa: tuple[str, float] | None) -> dict:
+    """tono y etiqueta de tendencia, titular, tres bloques cortos y el texto corrido para los informes."""
+    tono, etiqueta, _ = tendencia(actual["fallas"], anterior["fallas"] if anterior else None)
+    f_lo, f_hi = np.percentile(fallas, [lo, hi])
+    h_lo, h_hi = np.percentile(horas, [lo, hi])
+    titular = (f"Entre {mes(inicio)} y {mes(fin)} se esperan **{num(fallas.mean())} fallas** y "
+               f"**{num(horas.mean())} horas de parada** en {nombre}.")
 
-    lineas = [
-        f"Entre **{mes(inicio)}** y **{mes(fin)}** se esperan **{num(media)} fallas** en {nombre}, "
-        f"es decir, unas **{num(por_mes, 1)} por mes**. Con {conf} % de confianza el total quedará entre "
-        f"**{num(np.percentile(fallas, lo))} y {num(np.percentile(fallas, hi))}**.",
-    ]
-    if etiqueta == "Estable":
-        lineas.append(f"Es un ritmo **similar al último año**, cuando hubo {num(real_12m)} fallas "
-                      f"({'+' if cambio >= 0 else ''}{pct(cambio)}).")
-    elif etiqueta == "Empeora":
-        lineas.append(f"Es un ritmo **{pct(cambio)} mayor que el último año** ({num(real_12m)} fallas): "
-                      "la historia completa sugiere más fallas que las vividas recientemente. Si hubo mejoras recientes, "
-                      "acorte el historial en *Ajustes avanzados* para que el modelo las tenga en cuenta.")
-    elif etiqueta == "Mejora":
-        lineas.append(f"Es un ritmo **{pct(-cambio)} menor que el último año** ({num(real_12m)} fallas): "
-                      "el último año fue peor que el promedio histórico.")
-    lineas.append(
-        f"Esas fallas detendrían el proceso unas **{num(h_media)} horas** (equivale a {num(h_media / 24, 1)} días completos de 24 h). "
-        f"En un escenario desfavorable (P{hi}) podrían ser **{num(h_alta)} horas**.")
-    lineas.append(
-        f"En promedio ocurre una falla cada **{num(mtbf_h / 24, 1)} días** y cada una detiene el proceso "
-        f"**{num(mttr_h, 1)} horas**.")
-    if beta is not None:
-        lineas.append(patron_falla(beta))
-    foco = []
+    if anterior:
+        viene = (f"En los últimos 12 meses hubo {_frente(actual['fallas'], anterior['fallas'], 'fallas')} y "
+                 f"{_frente(actual['horas'], anterior['horas'], 'horas de parada')}.")
+    else:
+        viene = (f"En los últimos {num(actual['dias'] / 30.44)} meses hubo **{num(actual['fallas'])} fallas** y "
+                 f"**{num(actual['horas'])} horas de parada**. Aún no hay 12 meses previos para comparar.")
+    ritmo = "de los últimos 12 meses" if base == "reciente" else "de todo el historial elegido"
+    espera = (f"El pronóstico parte del ritmo {ritmo}. En {conf} de cada 100 escenarios el total queda entre "
+              f"**{num(f_lo)} y {num(f_hi)} fallas** y entre **{num(h_lo)} y {num(h_hi)} horas**. "
+              f"El promedio es de **{num(fallas.mean() / horizonte, 1)} fallas por mes**.")
+    if len(rq):
+        eq = rq.nlargest(3, "Horas esperadas")
+        parte = eq["Horas esperadas"].sum() / max(rq["Horas esperadas"].sum(), 1e-9)
+        concentra = (f"En los próximos {ventana} días, los equipos con más horas de parada esperadas son "
+                     + ", ".join(f"**{equipo(e)}** ({num(h, 1)} h)" for e, h in zip(eq["Equipo"], eq["Horas esperadas"]))
+                     + f": suman el {pct(parte)} de las horas esperadas.")
+    else:
+        concentra = "No hay equipos en la selección."
     if causa:
-        foco.append(f"el grupo de causa más frecuente es **{causa[0]}** ({pct(causa[1])} de las fallas)")
-    if equipo:
-        foco.append(f"el equipo con más horas perdidas es **{equipo[0]}** ({num(equipo[1])} h en el historial)")
-    if foco:
-        lineas.append("**Mayor concentración en el historial:** " + " y ".join(foco) + ".")
-    return tono, etiqueta, "\n\n".join(lineas)
+        concentra += f" En los avisos del último año, el grupo de causa más frecuente es **{causa[0].lower()}** ({pct(causa[1])})."
+    bloques = [("Cómo viene", viene), ("Qué se espera", espera), ("Dónde se concentra", concentra)]
+    return {"tono": tono, "etiqueta": etiqueta, "titular": titular, "bloques": bloques,
+            "texto": "\n\n".join([titular, viene, espera, concentra])}
 
 
 def lectura_trayectorias(meses: pd.DatetimeIndex, matriz: np.ndarray, mensual: pd.DataFrame, lo: int, hi: int,
@@ -108,7 +112,7 @@ def lectura_trayectorias(meses: pd.DatetimeIndex, matriz: np.ndarray, mensual: p
     if not resumida:
         partes.append(
             f"Cada línea es **un futuro posible**: el modelo simuló {num(n_sim)} y aquí se muestran {num(n_lineas)}, "
-            "escogidas para cubrir desde los escenarios más favorables hasta los más exigentes.")
+            f"escogidas para cubrir desde los escenarios con menos hasta los de más {'horas' if unidad == 'h' else 'fallas'}.")
     partes.append(
         f"Para planear, use la **línea punteada**: en promedio **{num(media.mean(), 1)}{sufijo} por mes**, frente a "
         f"**{num(reales.mean(), 1)}** de promedio real en los últimos 12 meses.")
@@ -123,7 +127,7 @@ def lectura_trayectorias(meses: pd.DatetimeIndex, matriz: np.ndarray, mensual: p
     if not resumida and media.std() / max(media.mean(), 1e-9) < 0.05:
         partes.append(
             "La media es casi plana porque el modelo no supone temporadas: las subidas y bajadas de cada línea son "
-            "variación aleatoria, igual que ocurre en la realidad de un mes a otro.")
+            "variación al azar.")
     return " ".join(partes)
 
 
@@ -140,7 +144,7 @@ def lectura_escenarios(fallas_mes: np.ndarray, meta_mes: int, horas_tot: np.ndar
         f"**{num(meta_total)} fallas** en el período es **{pct(p_total)}**. "
     )
     if tono == "error":
-        texto += "Si el comportamiento se mantiene como en el historial, **es más probable no cumplir la meta que cumplirla**."
+        texto += "Si el ritmo de referencia se mantiene, **es más probable no cumplir la meta que cumplirla**."
     elif tono == "warning":
         if peor >= 0.4:
             texto += "Cumplir o no tiene **probabilidades parecidas**: la meta está cerca del valor esperado."
@@ -151,22 +155,55 @@ def lectura_escenarios(fallas_mes: np.ndarray, meta_mes: int, horas_tot: np.ndar
     return tono, texto
 
 
-def lectura_validacion(bt: pd.DataFrame) -> tuple[str, str]:
-    dentro = ((bt["real"] >= bt["p10"]) & (bt["real"] <= bt["p90"])).mean()
-    err = bt["media"].sum() / bt["real"].sum() - 1
-    n_dentro = int(round(dentro * len(bt)))
+def resumen_validacion(vc: pd.DataFrame, medida: str) -> dict:
+    """Cobertura del rango, error medio del modelo y de «repetir el año anterior», y sesgo."""
+    real = vc[f"{medida}_real"]
+    total = max(real.sum(), 1e-9)
+    return {
+        "n": len(vc),
+        "dentro": int(((real >= vc[f"{medida}_lo"]) & (real <= vc[f"{medida}_hi"])).sum()),
+        "error": float((vc[medida] - real).abs().sum() / total),
+        "error_igual": float((vc[f"{medida}_igual"] - real).abs().sum() / total),
+        "sesgo": float((vc[medida] - real).sum() / total),
+    }
+
+
+def lectura_validacion(vc: pd.DataFrame, medida: str = "fallas") -> tuple[str, str]:
+    r = resumen_validacion(vc, medida)
+    unidad = "fallas" if medida == "fallas" else "horas de parada"
+    cobertura = r["dentro"] / r["n"]
+    dif = r["error"] - r["error_igual"]
+    if abs(dif) < 0.02:
+        frente = "prácticamente el mismo error que suponer que se repite el año anterior"
+    else:
+        frente = f"un error {'menor' if dif < 0 else 'mayor'} que suponer que se repite el año anterior"
     texto = (
-        f"Si este modelo se hubiera usado hace un año, habría pronosticado **{num(bt['media'].sum())} fallas**; "
-        f"ocurrieron **{num(bt['real'].sum())}** (error de {'+' if err >= 0 else ''}{pct(err, 1)}). "
-        f"**{n_dentro} de {len(bt)} meses** reales cayeron dentro del rango pronosticado. "
-    )
-    if abs(err) <= 0.1 and dentro >= 0.6:
-        return "success", texto + "El modelo es **confiable** para planear el total del año."
-    if abs(err) <= 0.2:
-        return "warning", texto + ("El total anual es razonable, pero los meses individuales varían más de lo previsto: "
-                                   "úselo para planear el año, no para un mes puntual.")
-    return "error", texto + ("El comportamiento reciente cambió respecto al histórico. Pruebe acortar el historial o "
-                             "el método *Poisson-Gamma* en Ajustes avanzados.")
+        f"Se repitió el pronóstico a 12 meses en **{r['n']} fechas pasadas**, usando en cada una solo los datos que existían. "
+        f"El total real de {unidad} quedó dentro del rango en **{r['dentro']} de {r['n']}** (lo esperado son 8 de cada 10). "
+        f"El promedio pronosticado se desvió **{pct(r['error'])}** del valor real: {frente} ({pct(r['error_igual'])}). ")
+    if abs(r["sesgo"]) >= 0.05:
+        texto += (f"En conjunto pronosticó {pct(abs(r['sesgo']))} {'más' if r['sesgo'] > 0 else 'menos'} "
+                  f"{unidad} de las que ocurrieron.")
+    else:
+        texto += "En conjunto no tendió a pronosticar de más ni de menos."
+    return ("success" if cobertura >= 0.7 else "warning"), texto
+
+
+def lectura_cambios(ce: pd.DataFrame, meses: int = 12) -> str:
+    if ce.empty:
+        return f"No hay avisos suficientes en los últimos {2 * meses} meses para comparar equipos entre un año y otro."
+    claros = ce[ce["Señal"] == "Clara"]
+    dudosos = int((ce["Señal"] == "Por confirmar").sum())
+    if len(claros):
+        texto = "**Cambios que superan la variación normal:** " + "; ".join(
+            f"**{equipo(e)}** pasó de {a} a {b} fallas" for e, a, b in claros[["Equipo", "Antes", "Ahora"]].itertuples(index=False)) + "."
+    else:
+        texto = (f"De los {len(ce)} equipos con avisos suficientes para comparar, **ninguno muestra un cambio que supere "
+                 "claramente la variación normal**.")
+    if dudosos:
+        texto += (f" Otros **{dudosos}** muestran un cambio por confirmar: puede ser real o casualidad." if dudosos > 1 else
+                  " Otro muestra un cambio por confirmar: puede ser real o casualidad.")
+    return texto
 
 
 def lectura_confiabilidad(dist, mejor: str, usada: str | None) -> str:
@@ -184,20 +221,21 @@ def lectura_confiabilidad(dist, mejor: str, usada: str | None) -> str:
     return texto + "."
 
 
-def lectura_equipos(rq: pd.DataFrame, ventana: int, n80: int) -> str:
+def lectura_equipos(rq: pd.DataFrame, ventana: int, n80: int, por_dia: float | None = None) -> str:
     if rq.empty:
         return "No hay equipos en la selección."
+    extra = (por_dia or 0) * ventana - rq["Fallas esperadas"].sum()
+    resto = f", y cerca de {num(extra, 1)} más en equipos que aún no tienen avisos registrados" if extra >= 0.5 else ""
     probables = rq.sort_values("Prob. falla", ascending=False).head(3)
-    impacto = rq.head(3)
-    lista = lambda d, col, f: ", ".join(f"**{e}** ({f(v)})" for e, v in d[["Equipo", col]].itertuples(index=False, name=None))
+    impacto = rq.nlargest(3, "Horas esperadas")
+    lista = lambda d, col, f: ", ".join(f"**{equipo(e)}** ({f(v)})" for e, v in d[["Equipo", col]].itertuples(index=False, name=None))
     return (
         f"**Más probables de fallar en los próximos {ventana} días:** "
         f"{lista(probables, 'Prob. falla', pct)}.\n\n"
-        f"**Mayor impacto esperado** (probabilidad × horas que dura su reparación): "
-        f"{lista(impacto, 'Horas esperadas', lambda v: num(v, 1) + ' h esperadas')}. "
-        f"La tabla está ordenada por este criterio.\n\n"
-        f"Se esperan en total **{num(rq['Fallas esperadas'].sum(), 1)} fallas** entre todos los equipos. "
-        f"Además, **{n80} equipos concentran el 80 % de las horas perdidas** en el historial."
+        f"**Más horas de parada esperadas** (fallas esperadas × horas por falla): "
+        f"{lista(impacto, 'Horas esperadas', lambda v: num(v, 1) + ' h')}.\n\n"
+        f"Entre todos los equipos de la lista se esperan **{num(rq['Fallas esperadas'].sum(), 1)} fallas**{resto}. "
+        f"En el historial, **{n80} de {num(len(rq))} equipos** reúnen el 80 % de las horas perdidas."
     )
 
 
@@ -213,13 +251,13 @@ def lectura_causas(df: pd.DataFrame) -> str:
     por_mes = (df.groupby(df["inicio"].dt.month).size() / veces).dropna()
     pico = int(por_mes.idxmax())
     texto = (
-        f"**{c}** explica el **{pct(nc / total)}** de las fallas; dentro de ese grupo el síntoma más común es "
+        f"**{c}** reúne el **{pct(nc / total)}** de las fallas del historial; dentro de ese grupo el síntoma más común es "
         f"**{sint.index[0]}**. "
     )
     if horas.index[0] != c:
-        texto += f"Sin embargo, en horas de parada pesa más **{horas.index[0]}**: falla menos, pero cada falla dura más. "
-    texto += (f"Por época del año, **{MESES[pico - 1]}** es históricamente el mes con más fallas "
-              f"({num(por_mes.max(), 1)} en promedio frente a {num(por_mes.mean(), 1)} de un mes típico).")
+        texto += f"En horas de parada, en cambio, pesa más **{horas.index[0]}**: tiene menos avisos, pero cada uno detiene más tiempo. "
+    texto += (f"Por época del año, **{MESES[pico - 1]}** es el mes con más fallas en promedio "
+              f"({num(por_mes.max(), 1)} frente a {num(por_mes.mean(), 1)} de un mes típico).")
     return texto
 
 

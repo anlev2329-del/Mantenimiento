@@ -20,10 +20,10 @@ from narrativa import num, pct
 
 # ── Identidad visual ───────────────────────────────────────────────────────
 NAVY, AZUL, TEAL, GRIS_T, BORDE = "#1d2d3e", "#0a6ed1", "#1b9aaa", "#556b82", "#c8d1dc"
-AMBAR, ROJO, VERDE, VIOLETA = "#e8a33d", "#c0392b", "#3a8f5c", "#6c5fc7"
+AMBAR, ROJO, VERDE, MORADO = "#c77700", "#c0392b", "#2f8f6b", "#8a4fb0"
 SUPERFICIE = "#f3f6f9"
 ESCALA = LinearSegmentedColormap.from_list(
-    "escenarios", [(0, "#c0392b"), (0.3, "#a05ca8"), (0.55, "#5b6fd6"), (0.8, "#2f8fd0"), (1, "#1b9aaa")])
+    "escenarios", [(0, "#0f8292"), (.25, "#6bb3bd"), (.5, "#b4bfca"), (.75, "#dd9180"), (1, "#b93424")])
 MES_CORTO = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"]
 TONO_RGB = {"success": VERDE, "warning": AMBAR, "error": ROJO, "info": AZUL}
 
@@ -101,7 +101,7 @@ def graf_trayectorias(mensual: pd.DataFrame, meses: pd.DatetimeIndex, matriz: np
         ax.plot([mes_en_curso["mes"]], [mes_en_curso[col]], "D", ms=5, mfc="white", mec=NAVY, mew=1.4,
                 label="Mes en curso (hasta hoy)")
     ax.plot(x, [ancla_y, *matriz.mean(0)], color="#111", lw=1.8, ls=(0, (4, 3)), marker="o", ms=3.6,
-            mfc="white", mec="#111", mew=1.2, label="Pronóstico para planear (media)")
+            mfc="white", mec="#111", mew=1.2, label="Promedio de los escenarios")
     ax.text(ancla_x + pd.Timedelta(days=8), 0.97, f"Proyección {_mes(meses[0])} – {_mes(meses[-1])}",
             transform=ax.get_xaxis_transform(), va="top", fontsize=7.5, fontweight="bold", color=NAVY)
     techo = max(matriz[elegidos].max(), hist[col].max()) * 1.06
@@ -136,21 +136,17 @@ def graf_trayectorias(mensual: pd.DataFrame, meses: pd.DatetimeIndex, matriz: np
 
 def graf_pareto(rq: pd.DataFrame) -> io.BytesIO:
     top = rq.sort_values("Horas parada", ascending=False)
-    acum = (top["Horas parada"].cumsum() / top["Horas parada"].sum()).head(15)
+    acum = (top["Horas parada"].cumsum() / max(top["Horas parada"].sum(), 1e-9)).head(15).to_numpy()[::-1]
     top = top.head(15).iloc[::-1]
-    nombres = [e if len(e) <= 38 else e[:36] + "…" for e in top["Equipo"]]
+    nombres = [e if len(e) <= 42 else e[:40] + "…" for e in top["Equipo"]]
     fig, ax = plt.subplots(figsize=(7.6, 3.9))
-    ax.barh(nombres, top["Horas parada"], color=AZUL, alpha=0.85, height=0.68)
-    for y, v in enumerate(top["Horas parada"]):
-        ax.text(v, y, f" {num(v)} h", va="center", fontsize=6.8, color=NAVY)
-    ax2 = ax.twiny()
-    ax2.plot(acum.values[::-1], range(len(acum)), color=AMBAR, lw=1.8, marker="o", ms=3)
-    ax2.set_xlim(0, 1.05); ax2.xaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1))
-    ax2.tick_params(colors=AMBAR, labelsize=7); ax2.grid(False); ax2.spines["top"].set_visible(True)
-    ax2.spines["top"].set_color(AMBAR)
-    ax.set_xlabel("Horas perdidas en el historial"); ax.tick_params(axis="y", labelsize=7)
-    ax.grid(axis="y", visible=False)
-    ax2.set_xlabel("% acumulado de horas", color=AMBAR, fontsize=7.5)
+    ax.barh(nombres, top["Horas parada"], color=AZUL, height=0.62)
+    for y, (v, a) in enumerate(zip(top["Horas parada"], acum)):
+        ax.text(v, y, f"  {num(v)} h", va="center", fontsize=7, color=NAVY, fontweight="bold")
+        ax.text(1.0, y, pct(a), va="center", ha="right", fontsize=7, color=GRIS_T, transform=ax.get_yaxis_transform())
+    ax.text(1.0, len(top) - .3, "Acumulado", ha="right", va="bottom", fontsize=7, color=GRIS_T, transform=ax.get_yaxis_transform())
+    ax.set_xlim(0, top["Horas parada"].max() * 1.28); ax.set_xticks([])
+    ax.tick_params(axis="y", labelsize=7); ax.grid(False); ax.spines["bottom"].set_visible(False)
     return _png(fig)
 
 
@@ -188,7 +184,7 @@ def graf_estacionalidad(df: pd.DataFrame) -> io.BytesIO:
 
 def graf_metas(meses: pd.DatetimeIndex, prob: np.ndarray, meta: int) -> io.BytesIO:
     fig, ax = plt.subplots(figsize=(7.6, 2.5))
-    colores = [ROJO if p > .5 else (AMBAR if p > .2 else VERDE) for p in prob]
+    colores = AZUL
     ax.bar(range(len(meses)), prob, color=colores, width=0.66)
     for i, p in enumerate(prob):
         ax.text(i, p + 0.02, pct(p), ha="center", fontsize=6.8, color=NAVY)
@@ -200,23 +196,26 @@ def graf_metas(meses: pd.DatetimeIndex, prob: np.ndarray, meta: int) -> io.Bytes
 
 def graf_histogramas(fallas: np.ndarray, horas: np.ndarray, lo: int, hi: int) -> io.BytesIO:
     fig, axs = plt.subplots(1, 2, figsize=(7.6, 2.5))
-    for ax, v, c, t in [(axs[0], fallas, AZUL, "Fallas totales"), (axs[1], horas, ROJO, "Horas de parada totales")]:
+    for ax, v, c, t in [(axs[0], fallas, AZUL, "Fallas totales"), (axs[1], horas, TEAL, "Horas de parada totales")]:
         ax.hist(v, bins=40, color=c, alpha=0.55, edgecolor=c, linewidth=0.4)
-        for p, cc, ls in [(lo, VERDE, "--"), (50, AMBAR, "-"), (hi, ROJO, "--")]:
+        for p, cc, ls in [(lo, NAVY, "--"), (50, NAVY, "-"), (hi, NAVY, "--")]:
             ax.axvline(np.percentile(v, p), color=cc, ls=ls, lw=1.3)
         ax.set_title(t); ax.set_yticks([]); ax.grid(axis="y", visible=False); _miles(ax, "x")
         ax.spines["left"].set_visible(False)
     return _png(fig)
 
 
-def graf_backtest(bt: pd.DataFrame) -> io.BytesIO:
-    fig, ax = plt.subplots(figsize=(7.6, 2.7))
-    ax.fill_between(bt.index, bt["p10"], bt["p90"], color=AZUL, alpha=0.15, lw=0, label="Rango pronosticado (80 %)")
-    ax.plot(bt.index, bt["p50"], color=AZUL, lw=2, label="Pronóstico")
-    ax.plot(bt.index, bt["real"], color=AMBAR, lw=1.4, marker="D", ms=4.5, label="Lo que realmente pasó")
-    ax.set_xticks(bt.index, [_mes(m) for m in bt.index], fontsize=7)
-    ax.set_ylabel("Fallas por mes"); ax.grid(axis="x", visible=False)
-    ax.legend(loc="upper left", bbox_to_anchor=(0, -0.1), ncol=3)
+def graf_validacion(vc: pd.DataFrame) -> io.BytesIO:
+    fig, ejes = plt.subplots(1, 2, figsize=(7.6, 2.9))
+    x = np.arange(len(vc))
+    for ax, m, titulo in [(ejes[0], "fallas", "Fallas en 12 meses"), (ejes[1], "horas", "Horas de parada en 12 meses")]:
+        ax.bar(x, vc[f"{m}_hi"] - vc[f"{m}_lo"], bottom=vc[f"{m}_lo"], width=.45, color=AZUL, alpha=.24, label="Rango pronosticado (80 %)")
+        ax.plot(x, vc[m], "_", ms=11, mew=2.4, color=AZUL, label="Pronóstico (promedio)")
+        ax.plot(x, vc[f"{m}_real"], "o", ms=5.5, color=NAVY, mec="white", mew=.9, label="Lo que ocurrió")
+        ax.set_xticks(x[::2], [_mes(c) for c in vc["corte"][::2]], fontsize=6.5)
+        ax.set_ylim(0); ax.set_title(titulo, fontsize=8.5); ax.grid(axis="x", visible=False); _miles(ax)
+    fig.legend(*ejes[0].get_legend_handles_labels(), loc="lower center", ncol=3, fontsize=7.5)
+    fig.tight_layout(rect=(0, .07, 1, 1))
     return _png(fig)
 
 
@@ -264,7 +263,7 @@ class Informe(FPDF):
         self.set_fill_color(*_rgb(NAVY)); self.rect(0, 0, 210, 11, "F")
         self.set_fill_color(*_rgb(AZUL)); self.rect(0, 11, 210, 0.8, "F")
         self.set_xy(15, 3.2); self.set_font("dv", "B", 8); self.set_text_color(255, 255, 255)
-        self.cell(120, 5, "PRONÓSTICO DE FALLAS · MONTE CARLO")
+        self.cell(120, 5, "Pronóstico de fallas")
         self.set_font("dv", "", 8); self.set_text_color(*_rgb("#c3cfdb"))
         self.cell(60, 5, self.titulo_doc[:48], align="R")
         self.set_y(20)
@@ -280,12 +279,10 @@ class Informe(FPDF):
         if self.get_y() > 277 - reservar:
             self.add_page()
         self.ln(2)
-        y = self.get_y()
-        self.set_fill_color(*_rgb(AZUL)); self.rect(15, y + 0.6, 1.2, 6 if not sub else 10.5, "F")
-        self.set_x(19); self.set_font("dv", "B", 12.5); self.set_text_color(*_rgb(NAVY)); self.cell(0, 7, texto)
+        self.set_x(14); self.set_font("dv", "B", 12.5); self.set_text_color(*_rgb(NAVY)); self.cell(0, 7, texto)
         self.ln(7)
         if sub:
-            self.set_x(19); self.set_font("dv", "", 8.5); self.set_text_color(*_rgb(GRIS_T)); self.cell(0, 4.5, sub)
+            self.set_x(14); self.set_font("dv", "", 8.5); self.set_text_color(*_rgb(GRIS_T)); self.cell(0, 4.5, sub)
             self.ln(4.5)
         self.ln(3)
 
@@ -296,7 +293,7 @@ class Informe(FPDF):
             self.ln(1.8)
 
     def recuadro(self, texto: str, tono: str = "info"):
-        """Conclusión destacada con barra de color."""
+        """Conclusión destacada sobre fondo de color suave."""
         self.set_font("dv", "", 8.8)
         lineas = self.multi_cell(170, 4.6, _md(texto), markdown=True, dry_run=True, output="LINES")
         alto = len(lineas) * 4.6 + 7
@@ -306,7 +303,6 @@ class Informe(FPDF):
         self.set_fill_color(*_rgb("#eaf2fb" if tono == "info" else {"success": "#e9f4ee", "warning": "#fdf4e6",
                                                                     "error": "#fbeaea"}[tono]))
         self.rect(15, y, 180, alto, "F")
-        self.set_fill_color(*_rgb(TONO_RGB[tono])); self.rect(15, y, 1.4, alto, "F")
         self.set_xy(20, y + 3.5); self.set_text_color(*_rgb(NAVY))
         self.multi_cell(170, 4.6, _md(texto), markdown=True, new_x="LMARGIN", new_y="NEXT")
         self.set_y(y + alto + 4)
@@ -323,13 +319,12 @@ class Informe(FPDF):
             x = 15 + i * (w + gap)
             self.set_fill_color(*_rgb(SUPERFICIE)); self.set_draw_color(*_rgb(BORDE))
             self.rect(x, y, w, 24, "DF")
-            self.set_fill_color(*_rgb(AZUL)); self.rect(x, y, 1.2, 24, "F")
-            self.set_xy(x + 4, y + 3); self.set_font("dv", "", 7.2); self.set_text_color(*_rgb(GRIS_T))
-            self.cell(w - 6, 4, etq)
-            self.set_xy(x + 4, y + 8.5); self.set_font("dv", "B", 15); self.set_text_color(*_rgb(NAVY))
-            self.cell(w - 6, 7, valor)
-            self.set_xy(x + 4, y + 17); self.set_font("dv", "", 6.8); self.set_text_color(*_rgb(GRIS_T))
-            self.cell(w - 6, 4, sub)
+            self.set_xy(x + 2.4, y + 3); self.set_font("dv", "", 6.9); self.set_text_color(*_rgb(GRIS_T))
+            self.cell(w - 4, 4, etq)
+            self.set_xy(x + 2.4, y + 8.5); self.set_font("dv", "B", 15); self.set_text_color(*_rgb(NAVY))
+            self.cell(w - 4, 7, valor)
+            self.set_xy(x + 2.4, y + 17); self.set_font("dv", "", 6.8); self.set_text_color(*_rgb(GRIS_T))
+            self.cell(w - 4, 4, sub)
         self.set_y(y + 29)
 
     def tabla(self, df: pd.DataFrame, anchos: tuple | None = None, alinear: str | None = None, tam: float = 7.4):
@@ -356,47 +351,44 @@ def generar(c: dict, secciones: list[str]) -> bytes:
     pdf.add_page()
     pdf.set_fill_color(*_rgb(NAVY)); pdf.rect(0, 0, 210, 74, "F")
     pdf.set_fill_color(*_rgb(AZUL)); pdf.rect(0, 74, 210, 1.6, "F")
-    pdf.set_fill_color(*_rgb(AZUL)); pdf.rect(15, 15, 11, 11, "F")
-    pdf.set_xy(15, 17.6); pdf.set_font("dv", "B", 10); pdf.set_text_color(255, 255, 255); pdf.cell(11, 6, "MC", align="C")
-    pdf.set_xy(29, 15.5); pdf.set_font("dv", "", 7.5); pdf.set_text_color(*_rgb("#9fb4c9"))
-    pdf.cell(0, 4, "INFORME DE CONFIABILIDAD · SIMULACIÓN MONTE CARLO")
-    pdf.set_xy(29, 20); pdf.set_font("dv", "B", 9.5); pdf.set_text_color(255, 255, 255); pdf.cell(0, 5, "Pronóstico de fallas")
+    pdf.set_xy(15, 17); pdf.set_font("dv", "", 9.5); pdf.set_text_color(*_rgb("#c3cfdb"))
+    pdf.cell(0, 5, "Informe de pronóstico de fallas")
     pdf.set_xy(15, 33); pdf.set_font("dv", "B", 21); pdf.multi_cell(180, 9, c["nombre"])
     pdf.set_x(15); pdf.set_font("dv", "", 9.5); pdf.set_text_color(*_rgb("#c3cfdb"))
     pdf.multi_cell(180, 5, f"Pronóstico de {hz} meses ({_mes(sim.meses[0])} – {_mes(sim.meses[-1])}) con "
                            f"{num(c['n_sim'])} escenarios simulados a partir de {num(an.n_fallas)} fallas reales.")
-    datos = [("Método", c["metodo"].split(" (")[0]), ("Historial", f"desde {an.desde:%m/%Y}"), ("Datos al", f"{c['corte']:%d/%m/%Y}"),
-             ("Confianza", f"{conf} %"), ("Elaborado por", c.get("autor") or "—")]
-    anchos, x0 = [48, 30, 30, 24, 48], 15
+    datos = [("Método", c["metodo"].split(" (")[0]), ("Ritmo de referencia", c["base"]), ("Datos al", f"{c['corte']:%d/%m/%Y}"),
+             ("Rango", f"{conf} %"), ("Elaborado por", c.get("autor") or "")]
+    anchos, x0 = [44, 40, 28, 20, 48], 15
     for w, (a, b) in zip(anchos, datos):
-        pdf.set_xy(x0, 80); pdf.set_font("dv", "", 6.8); pdf.set_text_color(*_rgb(GRIS_T)); pdf.cell(w, 4, a.upper())
+        pdf.set_xy(x0, 80); pdf.set_font("dv", "", 6.8); pdf.set_text_color(*_rgb(GRIS_T)); pdf.cell(w, 4, a if b else "")
         pdf.set_xy(x0, 84.5); pdf.set_font("dv", "B", 8.3); pdf.set_text_color(*_rgb(NAVY))
         pdf.cell(w - 2, 4.5, str(b)[:34])
         x0 += w
     pdf.set_y(95)
     tono = c["tono"]
     pdf.set_fill_color(*_rgb(TONO_RGB[tono])); pdf.set_font("dv", "B", 7.5); pdf.set_text_color(255, 255, 255)
-    etq = f"  TENDENCIA: {c['etiqueta'].upper()}  "
+    etq = f"  Último año: {c['etiqueta'].lower()}  "
     pdf.cell(pdf.get_string_width(etq) + 2, 6, etq, fill=True, align="C"); pdf.ln(10)
-    pdf.titulo("Resumen ejecutivo", "Lo que dice el pronóstico, en lenguaje de planta")
+    pdf.titulo("Resumen")
     pdf.parrafo(c["resumen"])
     if c.get("notas"):
         pdf.recuadro("**Notas del responsable:** " + c["notas"], "info")
 
     if "kpi" in secciones:
-        pdf.titulo("Indicadores clave", f"Próximos {hz} meses")
+        pdf.titulo("Indicadores clave", f"Pronóstico a {hz} meses; los tres últimos se miden en: {c['periodo'].lower()}")
         pdf.kpis([
             ("Fallas esperadas", num(tot_f.mean()), f"Rango {num(np.percentile(tot_f, lo))}–{num(np.percentile(tot_f, hi))}"),
-            ("Horas de parada", f"{num(tot_h.mean())} h", f"Escenario alto (P{hi}): {num(np.percentile(tot_h, hi))} h"),
+            ("Horas de parada", f"{num(tot_h.mean())} h", f"Rango {num(np.percentile(tot_h, lo))}–{num(np.percentile(tot_h, hi))} h"),
             ("Una falla cada", f"{num(an.mtbf_h / 24, 1)} d", f"MTBF {num(an.mtbf_h, 1)} h"),
             ("Cada falla detiene", f"{num(an.mttr_h, 1)} h", "MTTR"),
-            ("Disponibilidad por fallas", pct(an.disponibilidad, 1), "1 − MTTR/MTBF, tiempo calendario"),
+            ("Disponibilidad por fallas", pct(an.disponibilidad, 1), "Tiempo calendario"),
         ])
 
     if "escenarios" in secciones:
         pdf.add_page()
         pdf.titulo("Escenarios de fallas por mes",
-                   f"{min(120, c['n_sim'])} de {num(c['n_sim'])} futuros simulados, coloreados según su nivel (rojo = bajos, azul verdoso = altos)")
+                   f"{min(120, c['n_sim'])} de {num(c['n_sim'])} futuros simulados, de menos (verde azulado) a más fallas (rojo)")
         pdf.imagen(graf_trayectorias(an.mensual, sim.meses, sim.fallas, "fallas", "fallas", lo, hi, conf, an.mes_en_curso), 180, 90)
         pdf.recuadro(c["lectura_fallas"])
         pdf.titulo("Escenarios de horas de parada por mes", reservar=110)
@@ -415,7 +407,7 @@ def generar(c: dict, secciones: list[str]) -> bytes:
             f"Horas P{lo}": t[cols[6]].map(lambda v: num(v, 1)), "Horas media": t[cols[8]].map(lambda v: num(v, 1)),
             f"Horas P{hi}": t[cols[9]].map(lambda v: num(v, 1)),
         })
-        tb.loc[len(tb)] = ["Total", num(np.percentile(tot_f, lo)), num(tot_f.mean(), 1), num(np.percentile(tot_f, hi)), "—",
+        tb.loc[len(tb)] = ["Total", num(np.percentile(tot_f, lo)), num(tot_f.mean(), 1), num(np.percentile(tot_f, hi)), "",
                            num(np.percentile(tot_h, lo), 1), num(tot_h.mean(), 1), num(np.percentile(tot_h, hi), 1)]
         pdf.tabla(tb, (16, 20, 22, 20, 24, 24, 24, 24), "CENTER")
 
@@ -431,7 +423,7 @@ def generar(c: dict, secciones: list[str]) -> bytes:
         tb["Horas esperadas"] = tb["Horas esperadas"].map(lambda v: f"{num(v, 1)} h")
         tb["Días sin falla"] = tb["Días sin falla"].map(lambda v: num(v))
         tb["MTTR (h)"] = tb["MTTR (h)"].map(lambda v: num(v, 1))
-        tb.columns = ["Equipo", "Prob. fallar", "Fallas esp.", "Horas esperadas", "Días sin falla", "MTTR (h)", "Causa principal"]
+        tb.columns = ["Equipo", "Prob. fallar", "Fallas esp.", "Horas esp.", "Días sin falla", "MTTR (h)", "Causa principal"]
         pdf.tabla(tb, (60, 17, 20, 13, 17, 15, 38), tam=6.8)
         pdf.titulo("Pareto de horas perdidas", "Los 15 equipos con más horas de parada en el historial", reservar=100)
         pdf.imagen(graf_pareto(rq), 180, 95)
@@ -441,7 +433,7 @@ def generar(c: dict, secciones: list[str]) -> bytes:
         pdf.titulo("Causas de falla", "Por grupo de causa SAP")
         pdf.recuadro(c["lectura_causas"])
         pdf.imagen(graf_causas(c["unidad"]), 180, 72)
-        pdf.titulo("Estacionalidad", reservar=75, sub= "Fallas por mes y año: columnas oscuras repetidas indican temporadas críticas")
+        pdf.titulo("Estacionalidad", reservar=75, sub= "Fallas por mes y año: una columna oscura repetida indica un mes que suele tener más fallas")
         pdf.imagen(graf_estacionalidad(c["unidad"]), 180, 60)
 
     if "metas" in secciones:
@@ -457,20 +449,18 @@ def generar(c: dict, secciones: list[str]) -> bytes:
         ])
         pdf.imagen(graf_metas(sim.meses, (sim.fallas > m["meta_mes"]).mean(0), m["meta_mes"]), 180, 62)
         pdf.titulo("Distribución de todos los escenarios", reservar=75, sub=
-                   f"Verde = P{lo} · ámbar = más probable · rojo = P{hi}")
+                   f"Líneas: P{lo}, valor central (P50) y P{hi}")
         pdf.imagen(graf_histogramas(tot_f, tot_h, lo, hi), 180, 62)
 
-    if "validacion" in secciones and c.get("bt") is not None:
-        bt = c["bt"]
+    if "validacion" in secciones and c.get("vc") is not None:
         pdf.add_page()
-        pdf.titulo("Validación del modelo", "Pronóstico hecho «hace un año» comparado con lo que realmente pasó")
+        pdf.titulo("Validación", "El pronóstico repetido en fechas pasadas, comparado con lo que ocurrió después")
         pdf.recuadro(c["lectura_validacion"][1], c["lectura_validacion"][0])
-        pdf.imagen(graf_backtest(bt), 180, 70)
+        pdf.imagen(graf_validacion(c["vc"]), 180, 69)
 
     if "comparativo" in secciones and c.get("comp") is not None and len(c["comp"]):
         comp = c["comp"]
-        if pdf.get_y() > 150:
-            pdf.add_page()
+        pdf.add_page()
         pdf.titulo("Comparativo entre líneas", "Misma configuración para todas las líneas, sin filtros")
         pdf.recuadro(c["lectura_comparativo"])
         pdf.imagen(graf_comparativo(comp), 180, 75)
@@ -481,7 +471,7 @@ def generar(c: dict, secciones: list[str]) -> bytes:
             "Horas esperadas": comp["Horas media"].map(lambda v: num(v)),
             "MTBF (d)": comp["Falla cada (días)"].map(lambda v: num(v, 2)),
             "MTTR (h)": comp["Reparación media (h)"].map(lambda v: num(v, 2)),
-            "Disponibilidad": comp["Disponibilidad"].map(lambda v: pct(v, 1)),
+            "Disponib.": comp["Disponibilidad"].map(lambda v: pct(v, 1)),
         })
         pdf.tabla(tb, None, "CENTER")
 
@@ -489,23 +479,26 @@ def generar(c: dict, secciones: list[str]) -> bytes:
         pdf.add_page()
         pdf.titulo("Metodología")
         pdf.parrafo(
-            "**Datos.** Cada aviso SAP con parada es una falla; se combinan fecha y hora de inicio y se descartan duraciones "
-            f"atípicas por encima del percentil elegido.\n\n"
-            "**Tiempo entre fallas.** Se ajustan Weibull, Gamma, Lognormal y Exponencial por máxima verosimilitud y se "
+            "**Datos.** Cada aviso de SAP con parada es una falla. "
+            + ("Se usan todas las duraciones registradas.\n\n" if c["pct_parada"] >= 100 else
+               f"Se descartan los avisos con duración por encima del percentil P{c['pct_parada']:g}.\n\n") +
+            f"**Ritmo de fallas.** Se toma del período de referencia: {c['base'].lower()}.\n\n"
+            "**Patrón entre fallas.** Se ajustan Weibull, Gamma, Lognormal y Exponencial al tiempo entre fallas y se "
             "elige la de menor AIC.\n\n"
-            f"**Simulación.** Desde la última falla real se encadenan tiempos aleatorios hasta cubrir el horizonte y se "
-            f"cuentan las fallas por mes; a cada falla se le asigna una duración aleatoria. Se repite {num(c['n_sim'])} veces "
-            f"({c['metodo']}).\n\n"
-            "**Riesgo por equipo.** P = 1 − R(t+w)/R(t): probabilidad de fallar en la ventana dado el tiempo sin fallar.\n\n"
-            "**Limitaciones.** Supone que operación y mantenimiento siguen como en el período analizado; ante cambios "
-            "importantes conviene acortar el historial.")
+            f"**Simulación.** Desde la última falla real se encadenan tiempos aleatorios hasta cubrir el horizonte y a cada "
+            f"falla se le asigna la duración de una parada reciente. Se repite {num(c['n_sim'])} veces ({c['metodo']}). Cada "
+            f"escenario usa un ritmo algo distinto (variación típica de ±{pct(c['incertidumbre'])}).\n\n"
+            "**Riesgo por equipo.** Fallas esperadas = ritmo del equipo × días de la ventana, con más peso a los avisos "
+            "recientes. Probabilidad de fallar = 1 − e^(−fallas esperadas).\n\n"
+            "**Limitaciones.** Supone que la operación y el mantenimiento siguen de forma parecida al período de referencia. "
+            "Solo cuenta los avisos de falla registrados en SAP.")
         pdf.titulo("Glosario")
         pdf.tabla(pd.DataFrame([
             ("Monte Carlo", "Simulación de miles de futuros posibles a partir del historial."),
             (f"P{lo} / P{hi}", f"Escenario bajo y alto: entre ambos cae el resultado {conf} de cada 100 veces."),
             ("MTBF", "Tiempo medio entre fallas. Más alto es mejor."),
             ("MTTR", "Tiempo medio de reparación. Más bajo es mejor."),
-            ("Disponibilidad por fallas", "Tiempo calendario sin parada por avisos de falla: 1 − MTTR / MTBF. "
+            ("Disponibilidad por fallas", "Tiempo calendario sin parada por avisos de falla. "
                                            "No incluye paradas programadas; no equivale a la disponibilidad del OEE."),
             ("β de Weibull", "Riesgo frente al tiempo desde la última falla: < 1 baja · ≈ 1 constante · > 1 sube."),
             ("Pareto 80/20", "Pocos equipos concentran la mayor parte de las horas perdidas."),

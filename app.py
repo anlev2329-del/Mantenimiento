@@ -4,8 +4,10 @@ Ejecutar:  streamlit run app.py
 """
 from __future__ import annotations
 
+import html
 import io
 import os
+import re
 from dataclasses import asdict
 from pathlib import Path
 
@@ -30,11 +32,11 @@ st.set_page_config(
 )
 
 ARCHIVO_DEFECTO = Path(__file__).parent / "Datos_Pronostico_Fallas.xlsx"
-NAVY, AZUL, TEAL, VIOLETA = "#1d2d3e", "#0a6ed1", "#1b9aaa", "#6c5fc7"
-AMBAR, ROJO, VERDE, GRIS, ROSA = "#e8a33d", "#c0392b", "#3a8f5c", "#7a8794", "#a05ca8"
+NAVY, AZUL, TEAL = "#1d2d3e", "#0a6ed1", "#1b9aaa"
+AMBAR, ROJO, VERDE, GRIS, MORADO = "#c77700", "#c0392b", "#2f8f6b", "#7a8794", "#8a4fb0"
 FONDO = "#f3f6f9"   # superficie de las tarjetas
-SECUENCIA = [AZUL, NAVY, TEAL, AMBAR, ROJO, VERDE, VIOLETA, GRIS]
-COLOR_DIST = {"Weibull": AZUL, "Gamma": VERDE, "Lognormal": VIOLETA, "Exponencial": AMBAR}
+SECUENCIA = [AZUL, AMBAR, TEAL, MORADO]   # orden validado para daltonismo; de la quinta serie en adelante, «Otros» en gris
+COLOR_DIST = {"Weibull": AZUL, "Exponencial": AMBAR, "Gamma": TEAL, "Lognormal": MORADO}
 TONO_COLOR = {"success": VERDE, "warning": AMBAR, "error": ROJO, "info": AZUL}
 PLANTA = "Planta completa"
 URL_PUBLICA = "https://pronostico-fallas.vercel.app"
@@ -86,17 +88,34 @@ st.markdown(
     .st-key-selector label p {font-size: .78rem; color: #556b82;}
 
     /* ---------- Tarjetas ---------- */
-    .st-key-resumen, [data-testid="stPlotlyChart"], .stMain [data-testid="stMetric"] {
+    [data-testid="stPlotlyChart"], .stMain [data-testid="stMetric"] {
         background: #f3f6f9 !important; border: 1px solid #c8d1dc !important; border-radius: 8px;
         box-shadow: 0 1px 2px rgba(29,45,62,.08);}
-    [data-testid="stPlotlyChart"] {padding: 6px 0 2px; box-sizing: border-box; overflow: hidden;}
+    [data-testid="stPlotlyChart"] {padding: 0; box-sizing: border-box; overflow: hidden;}
     [data-testid="stDataFrame"] {border-radius: 8px; overflow: hidden; border: 1px solid #c8d1dc;}
     [data-testid="stExpander"] details {background: #eef2f6; border-radius: 8px; border-color: #c8d1dc;}
     [data-testid="stSidebar"] [data-testid="stExpander"] details {background: transparent; border-color: #364c63;}
-    .stMain [data-testid="stAlert"] {border-radius: 6px; border-left: 4px solid currentColor;}
+    .stMain [data-testid="stAlert"] {border-radius: 6px;}
+    .cab-l {font-size: 1.02rem; color: #3d5166; line-height: 1.5; margin: -4px 0 14px; max-width: 78ch;}
+    .cab-l b {color: #1d2d3e; font-weight: 600;}
+    .bloques {display: grid; grid-template-columns: repeat(3, 1fr); background: #f3f6f9; border: 1px solid #c8d1dc;
+              border-radius: 8px; box-shadow: 0 1px 2px rgba(29,45,62,.08); margin: 2px 0 6px;}
+    .bloques > div {padding: 14px 20px 16px; border-right: 1px solid #dde4ec;}
+    .bloques > div:last-child {border-right: none;}
+    .bloques h4 {font-size: .92rem; font-weight: 600; color: #1d2d3e; margin: 0 0 5px; padding: 0;}
+    .bloques p {font-size: .88rem; line-height: 1.55; color: #3d5166; margin: 0;}
+    .bloques b, .lectura b {color: #1d2d3e; font-weight: 600;}
+    .lectura {background: #dde8f4; border: 1px solid #c3d5e8; border-radius: 8px; padding: 12px 18px; margin: 2px 0 10px;
+              font-size: .92rem; line-height: 1.6; color: #2c3e52;}
+    .lectura p {margin: 0 0 6px; max-width: 110ch;} .lectura p:last-child {margin-bottom: 0;}
+    .lectura.warning {background: #f6ecd9; border-color: #e6d3ae;}
+    .lectura.error {background: #f5e1de; border-color: #e6c3be;}
+    .lectura.success {background: #dcece4; border-color: #bcd9cb;}
+    .st-key-explorar {background: #f3f6f9; border-radius: 8px;}
 
     /* ---------- KPI ---------- */
-    .stMain [data-testid="stMetric"] {padding: 14px 16px 10px;}
+    .stMain [data-testid="stMetric"] {padding: 13px 15px 4px;}
+    .stMain [data-testid="stMetric"] > div {padding: 0;}
     [data-testid="stMetricLabel"] p {font-size: .8rem; font-weight: 600; color: #556b82; letter-spacing: .02em;}
     [data-testid="stMetricValue"] {font-variant-numeric: tabular-nums; font-size: 1.85rem; font-weight: 600; color: #1d2d3e;}
     [data-testid="stMetricDelta"] {font-size: .78rem;}
@@ -107,7 +126,7 @@ st.markdown(
     [data-testid="stMetricChart"] svg {background-color: transparent !important;}
 
     /* ---------- Secciones ---------- */
-    .sec {margin: 18px 0 6px; padding-left: 10px; border-left: 3px solid #0a6ed1;}
+    .sec {margin: 18px 0 6px;}
     .sec-t {font-size: 1.12rem; font-weight: 600; color: #1d2d3e; line-height: 1.25;}
     .sec-s {font-size: .84rem; color: #556b82; margin-top: 1px;}
     .leyenda {display: flex; flex-wrap: wrap; gap: 16px; font-size: .8rem; color: #556b82; margin: 4px 0 8px;}
@@ -118,10 +137,10 @@ st.markdown(
     .stTabs [role="tablist"] {gap: 0; background: #f3f6f9; border: 1px solid #c8d1dc; border-radius: 8px;
         padding: 0 6px; flex-wrap: wrap; box-shadow: 0 1px 2px rgba(29,45,62,.08);}
     .stTabs [role="tablist"] > :not([data-testid="stTab"]) {display: none;}
-    .stTabs [data-testid="stTab"] {height: 44px; padding: 0 12px; background: transparent; border-radius: 0;
+    .stTabs [data-testid="stTab"] {height: 46px; padding: 0 18px; background: transparent; border-radius: 0;
         border: none !important; border-bottom: 3px solid transparent !important;}
     .stTabs [data-testid="stTab"]:hover {background: #e6ebf1;}
-    .stTabs [data-testid="stTab"] p {font-size: .84rem; font-weight: 500; color: #556b82;}
+    .stTabs [data-testid="stTab"] p {font-size: .92rem; font-weight: 500; color: #556b82;}
     .stTabs [data-testid="stTab"][data-selected="true"] {border-bottom-color: #0a6ed1 !important;}
     .stTabs [data-testid="stTab"][data-selected="true"] p,
     .stTabs [data-testid="stTab"][data-selected="true"] span {color: #0a6ed1 !important; font-weight: 600;}
@@ -151,7 +170,7 @@ st.markdown(
       .st-key-kpis_plan [data-testid="stHorizontalBlock"] {flex-wrap: wrap !important; gap: 8px !important;}
       .st-key-kpis [data-testid="stColumn"], .st-key-kpis_ficha [data-testid="stColumn"],
       .st-key-kpis_plan [data-testid="stColumn"] {flex: 1 1 calc(50% - 8px) !important; min-width: calc(50% - 8px) !important;}
-      [data-testid="stMetric"] {padding: 10px 11px !important;}
+      [data-testid="stMetric"] {padding: 11px 12px 4px !important;}
       [data-testid="stMetricValue"] {font-size: 1.3rem !important;}
       [data-testid="stMetricLabel"] p {font-size: .72rem !important;}
       [data-testid="stMetric"] [data-testid="stVegaLiteChart"], [data-testid="stMetric"] .vega-embed {max-height: 34px; overflow: hidden;}
@@ -160,8 +179,11 @@ st.markdown(
       .stTabs [role="tablist"]::-webkit-scrollbar {display: none;}
       .stTabs [role="tab"] {flex: 0 0 auto; white-space: nowrap;}
       .sec {font-size: 1rem !important;}
+      .bloques {grid-template-columns: 1fr;}
+      .bloques > div {border-right: none; border-bottom: 1px solid #dde4ec; padding: 11px 14px 12px;}
+      .cab-l {font-size: .92rem;}
+      .lectura {padding: 10px 13px; font-size: .86rem;}
       .leyenda {font-size: .74rem; gap: 6px 12px !important;}
-      [data-testid="stPlotlyChart"] {padding: 6px 4px !important;}
     }
     </style>
     """,
@@ -219,10 +241,10 @@ def estilo(fig: go.Figure, alto: int = 400, titulo: str | None = None) -> go.Fig
             height=int(min(alto, 520) * 0.85) + 18 * max(n_lineas - 1, 0),
             title=dict(text=f"<b>{_partir(titulo)}</b>", x=0.02, xanchor="left",
                        font=dict(size=13, family=FUENTE_TITULO, color=NAVY)) if titulo else None,
-            margin=dict(l=4, r=8, t=(30 + 18 * n_lineas) if titulo else 16, b=8),
+            margin=dict(l=4, r=8, t=(30 + 18 * n_lineas) if titulo else 16, b=26),
             font=dict(family=FUENTE, size=10.5, color="#3d5166"),
             paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-            legend=dict(orientation="h", yanchor="top", y=-0.16, x=0, font=dict(size=10), bgcolor="rgba(0,0,0,0)"),
+            legend=dict(orientation="h", yanchor="top", y=-0.18, x=0, font=dict(size=10), bgcolor="rgba(0,0,0,0)"),
             hoverlabel=dict(namelength=-1, bgcolor="#1d2d3e", bordercolor="#1d2d3e",
                             font=dict(family=FUENTE, color="#ffffff", size=11)),
             separators=",.", dragmode=False,
@@ -236,7 +258,7 @@ def estilo(fig: go.Figure, alto: int = 400, titulo: str | None = None) -> go.Fig
         height=alto,
         title=dict(text=f"<b>{titulo}</b>", x=0.01, xanchor="left",
                    font=dict(size=14.5, family=FUENTE_TITULO, color=NAVY)) if titulo else None,
-        margin=dict(l=16, r=20, t=56 if titulo else 20, b=10),
+        margin=dict(l=16, r=20, t=56 if titulo else 20, b=24),
         font=dict(family=FUENTE, size=12, color="#3d5166"),
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
         legend=dict(orientation="h", yanchor="top", y=-0.14, x=0, font=dict(size=12), bgcolor="rgba(0,0,0,0)"),
@@ -255,10 +277,20 @@ def seccion(titulo: str, sub: str | None = None) -> None:
                 + (f"<div class='sec-s'>{sub}</div>" if sub else "") + "</div>", unsafe_allow_html=True)
 
 
+def _html(texto: str) -> str:
+    """Markdown mínimo (párrafos, **negrita**, *cursiva*) a HTML."""
+    t = html.escape(texto, quote=False)
+    t = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", t)
+    t = re.sub(r"\*(.+?)\*", r"<i>\1</i>", t)
+    return "".join(f"<p>{x}</p>" for x in t.split("\n\n"))
+
+
 def conclusion(tono: str, texto: str) -> None:
-    iconos = {"success": ":material/check_circle:", "warning": ":material/warning:",
-              "error": ":material/error:", "info": ":material/lightbulb:"}
-    getattr(st, tono)(texto, icon=iconos[tono])
+    st.markdown(f"<div class='lectura {tono}'>{_html(texto)}</div>", unsafe_allow_html=True)
+
+
+def grafico(fig: go.Figure, lugar=None, **extra):
+    return (lugar or st).plotly_chart(fig, width="stretch", theme=None, config=CONFIG_GRAF, **extra)
 
 
 def como_leer(texto: str) -> None:
@@ -337,18 +369,44 @@ def cargar(contenido: bytes) -> pd.DataFrame:
 
 
 @st.cache_data(show_spinner="Simulando miles de escenarios posibles…", max_entries=64)
-def analizar(df: pd.DataFrame, corte: pd.Timestamp, cfg: dict) -> mf.Analisis:
-    return mf.analizar_unidad(df, corte, mf.ConfigSim(**cfg))
+def analizar(df: pd.DataFrame, corte: pd.Timestamp, cfg: dict, inicio_obs: pd.Timestamp, n_lineas: int) -> mf.Analisis:
+    return mf.analizar_unidad(df, corte, mf.ConfigSim(**cfg), inicio_obs, n_lineas)
 
 
-@st.cache_data(show_spinner="Comprobando el modelo con el último año…", max_entries=32)
-def validar(df: pd.DataFrame, corte: pd.Timestamp, cfg: dict) -> pd.DataFrame:
-    return mf.backtest(df, corte, mf.ConfigSim(**cfg))
+@st.cache_data(show_spinner="Repitiendo el pronóstico en fechas pasadas…", max_entries=32)
+def validar(df: pd.DataFrame, corte: pd.Timestamp, cfg: dict, inicio_obs: pd.Timestamp) -> pd.DataFrame:
+    return mf.validar_cortes(df, corte, mf.ConfigSim(**cfg), inicio_obs)
+
+
+@st.cache_data(show_spinner="Comparando el último año con su pronóstico…", max_entries=32)
+def validar_mensual(df: pd.DataFrame, corte: pd.Timestamp, cfg: dict, inicio_obs: pd.Timestamp) -> pd.DataFrame:
+    return mf.backtest(df, corte, mf.ConfigSim(**cfg), inicio_obs=inicio_obs)
 
 
 @st.cache_data(show_spinner="Calculando el riesgo de cada equipo…", max_entries=32)
-def riesgo(df: pd.DataFrame, corte: pd.Timestamp, ventana: int, desde: pd.Timestamp, tope: float | None) -> pd.DataFrame:
-    return mf.riesgo_equipos(df, corte, ventana, desde, tope_parada_h=tope)
+def riesgo(df: pd.DataFrame, corte: pd.Timestamp, ventana: int, inicios: dict, tope: float | None,
+           lista_completa: bool) -> pd.DataFrame:
+    return mf.riesgo_equipos(df, corte, ventana, inicios, tope, lista_completa)
+
+
+@st.cache_data(show_spinner="Pronosticando todas las líneas…", max_entries=16)
+def comparar(df: pd.DataFrame, corte: pd.Timestamp, cfg: dict, inicios: dict, lo: int, hi: int) -> pd.DataFrame:
+    filas = []
+    for p, dp in df.groupby("Proceso"):
+        try:
+            a = mf.analizar_unidad(dp, corte, mf.ConfigSim(**cfg), inicios[p], 1)
+        except ValueError:
+            continue
+        f, h = a.sim.fallas.sum(1), a.sim.horas.sum(1)
+        filas.append({
+            "Proceso": p, "Nombre": mf.NOMBRES_PROCESO.get(p, p),
+            "Fallas media": f.mean(), "Fallas bajo": np.percentile(f, lo), "Fallas alto": np.percentile(f, hi),
+            "Horas media": h.mean(), "Horas bajo": np.percentile(h, lo), "Horas alto": np.percentile(h, hi),
+            "Últimos 12 m": a.ultimos_12[0], "12 m previos": a.anterior["fallas"] if a.anterior else np.nan,
+            "Horas 12 m": a.ultimos_12[1], "Falla cada (días)": a.mtbf_h / 24, "Reparación media (h)": a.mttr_h,
+            "Disponibilidad": a.disponibilidad,
+        })
+    return pd.DataFrame(filas)
 
 
 # ── Barra lateral (contenedores en orden de presentación) ──────────────────
@@ -413,16 +471,25 @@ st.session_state["_proceso_ok"] = proceso
 with caja_avanzado:
     st.caption("Los valores por defecto son los recomendados. Cámbielos solo para explorar escenarios.")
     primer_dia = datos["inicio"].min().date()
+    base_ritmo = st.radio(
+        "Ritmo de fallas de referencia", key="base_ritmo", options=list(mf.BASES), format_func=mf.BASES.get,
+        help="Período que fija cuántas fallas se esperan. En las pruebas con fechas pasadas, los últimos 12 meses "
+             "se acercaron más a lo que ocurrió que todo el historial.")
     desde = st.slider(
         "Usar historial desde", key="desde", min_value=primer_dia,
         max_value=(CORTE - pd.DateOffset(months=12)).date(), value=primer_dia, format="MMM YYYY",
-        help="Si la línea cambió (overhaul, nuevos equipos, nuevo plan de mantenimiento), use solo el período reciente.")
+        help="El historial define cómo se agrupan las fallas en el tiempo. Con «Todo el historial» también fija el ritmo.")
+    incertidumbre = st.select_slider(
+        "Cuánto puede cambiar el ritmo", key="incertidumbre", options=[0.0, 0.15, 0.30, 0.45], value=0.30,
+        format_func={0.0: "Nada", 0.15: "Poco (±15 %)", 0.30: "Medio (±30 %)", 0.45: "Mucho (±45 %)"}.get,
+        help="El ritmo de un año no se repite exacto al siguiente. Con ±30 %, el rango de 80 % contuvo el total real en "
+             "cerca de 8 de cada 10 pruebas; sin esta variación, solo en 4 de cada 10.")
     metodo = st.radio("Método de simulación", key="metodo", options=list(mf.METODOS), format_func=mf.METODOS.get,
-                      help="Los tres suelen dar resultados parecidos; ver «Glosario y método».")
+                      help="Los tres suelen dar resultados parecidos; ver «Informe y método».")
     distribucion = st.selectbox("Distribución del tiempo entre fallas", key="distribucion",
                                 options=["Auto (AIC)", *mf.DISTRIBUCIONES], disabled=metodo != "renovacion",
                                 help="«Auto» elige la que mejor se ajusta a los datos.")
-    modelo_parada = st.radio("Duración de cada parada", key="parada", options=["lognormal", "empirico"],
+    modelo_parada = st.radio("Duración de cada parada", key="parada", options=["empirico", "lognormal"],
                              horizontal=True, format_func={"lognormal": "Modelada", "empirico": "Histórica"}.get)
     pct_parada = st.select_slider("Ignorar paradas atípicas por encima de", [90.0, 95.0, 97.5, 99.0, 99.5, 100.0],
                                   value=100.0, format_func=lambda v: "No ignorar" if v == 100 else f"P{v:g}",
@@ -453,10 +520,14 @@ with caja_horizonte:
     horizonte = st.slider("Meses a pronosticar", key="horizonte", min_value=3, max_value=36, value=12)
 
 LO, HI = (10, 90) if confianza == 80 else (5, 95)
-cfg = asdict(mf.ConfigSim(metodo, distribucion, n_sim, horizonte, int(semilla), modelo_parada, pct_parada))
+cfg = asdict(mf.ConfigSim(metodo, distribucion, n_sim, horizonte, int(semilla), modelo_parada, pct_parada,
+                          base_ritmo, incertidumbre))
+INICIOS = {p: max(t, pd.Timestamp(desde)) for p, t in datos.groupby("Proceso")["inicio"].min().items()}
+inicio_obs = min(INICIOS.values()) if proceso == PLANTA else INICIOS[proceso]
+n_lineas = max(unidad["Proceso"].nunique(), 1)
 
 try:
-    an = analizar(unidad, CORTE, cfg)
+    an = analizar(unidad, CORTE, cfg, inicio_obs, n_lineas)
 except ValueError as e:
     st.error(str(e))
     st.stop()
@@ -464,9 +535,11 @@ except ValueError as e:
 sim = an.sim
 tot_f, tot_h = sim.fallas.sum(1), sim.horas.sum(1)
 ult_f, _ = an.ultimos_12
+act, ant = an.actual, an.anterior
+u12 = an.ult12
 _dur_pos = unidad["duracion_h"][unidad["duracion_h"] > 0]
 tope_parada = None if pct_parada >= 100 or _dur_pos.empty else float(np.percentile(_dur_pos, pct_parada))
-rq = riesgo(unidad, CORTE, ventana, pd.Timestamp(desde), tope_parada)
+rq = riesgo(unidad, CORTE, ventana, INICIOS, tope_parada, not equipos)
 
 # ── Encabezado y resumen ejecutivo ─────────────────────────────────────────
 
@@ -475,33 +548,27 @@ if equipos:
     nombre += f" ({len(equipos)} equipo{'s' if len(equipos) > 1 else ''})"
 if causas:
     nombre += f" · fallas {', '.join(c.lower() for c in causas)}"
-causa_top = unidad["causa"].value_counts(normalize=True)
-equipo_top = unidad.groupby("equipo")["duracion_h"].sum().sort_values(ascending=False)
-tono, etiqueta, texto = nv.resumen_ejecutivo(
+causa_12 = unidad.loc[unidad["inicio"] > CORTE - pd.Timedelta(days=365), "causa"].value_counts(normalize=True)
+res = nv.resumen_ejecutivo(
     nombre=proceso if proceso != PLANTA else "la planta", horizonte=horizonte, inicio=sim.meses[0], fin=sim.meses[-1],
-    conf=confianza, fallas=tot_f, horas=tot_h, lo=LO, hi=HI, real_12m=ult_f, mtbf_h=an.mtbf_h, mttr_h=an.mttr_h,
-    beta=an.weibull.params[0] if an.weibull else None,
-    causa=(causa_top.index[0], causa_top.iloc[0]) if len(causa_top) else None,
-    equipo=(equipo_top.index[0], equipo_top.iloc[0]) if len(equipo_top) and not equipos else None,
-)
+    conf=confianza, fallas=tot_f, horas=tot_h, lo=LO, hi=HI, actual=u12, anterior=ant, base=base_ritmo, rq=rq,
+    ventana=ventana, causa=(causa_12.index[0], causa_12.iloc[0]) if len(causa_12) and not causas else None)
+tono, etiqueta, texto = res["tono"], res["etiqueta"], res["texto"]
+PERIODO = "Últimos 12 meses" if base_ritmo == "reciente" and act["dias"] >= 365 else "Historial elegido"
 
 facetas = [
     ("Datos SAP al", f"{CORTE:%d/%m/%Y}"),
     ("Historial", f"{num(an.n_fallas)} fallas desde {nv.mes(an.desde)}"),
-    ("Pronóstico", f"{nv.mes(sim.meses[0])} – {nv.mes(sim.meses[-1])}"),
-    ("Método", f"{mf.METODOS[metodo].split(' (')[0]} · {num(n_sim)} escenarios"),
+    ("Ritmo de referencia", mf.BASES[base_ritmo]),
+    ("Simulación", f"{num(n_sim)} escenarios · {mf.METODOS[metodo].split(' (')[0]}"),
 ]
 st.markdown(
     "<div class='cab'><div class='migas'>Mantenimiento<span>/</span>Confiabilidad<span>/</span>Pronóstico de fallas</div>"
-    f"<div class='cab-fila'><div class='cab-t'>{nombre}</div>"
-    f"<div class='cab-estado'><i style='background:{TONO_COLOR[tono]}'></i>Tendencia frente al último año: <b>{etiqueta}</b></div></div>"
+    f"<div class='cab-fila'><div class='cab-t'>{html.escape(nombre)}</div>"
+    f"<div class='cab-estado'><i style='background:{TONO_COLOR[tono]}'></i>Último año: {etiqueta}</div></div>"
+    f"<div class='cab-l'>{_html(res['titular']).removeprefix('<p>').removesuffix('</p>')}</div>"
     f"<div class='facetas'>{''.join(f'<div><small>{k}</small><b>{v}</b></div>' for k, v in facetas)}</div></div>",
     unsafe_allow_html=True)
-
-with st.container(border=True, key="resumen"):
-    st.markdown("<div class='sec' style='margin-top:2px'><div class='sec-t'>Resumen ejecutivo</div>"
-                "<div class='sec-s'>Lo que dice el pronóstico, en lenguaje de planta</div></div>", unsafe_allow_html=True)
-    st.markdown(texto)
 
 if metodo == "renovacion" and an.ajuste and an.ajuste.aic - an.ajustes[0].aic > 10:
     st.warning(f"La distribución {an.ajuste.nombre}, elegida en Ajustes avanzados, describe mucho peor los datos que "
@@ -513,41 +580,57 @@ dias_mes = pd.Series(reciente.index.days_in_month, index=reciente.index)
 fallas_mes = reciente["fallas"].replace(0, np.nan)
 serie_mtbf = (dias_mes / fallas_mes).fillna(dias_mes).round(2).tolist()
 serie_mttr = (reciente["horas"] / fallas_mes).fillna(0).round(2).tolist()
-serie_disp = (100 * (1 - reciente["horas"] / (dias_mes * 24))).round(2).tolist()
+serie_disp = (100 * (1 - reciente["horas"] / (dias_mes * 24 * n_lineas))).round(2).tolist()
 neutro = dict(delta_color="off", delta_arrow="off", border=True)
 with st.container(key="kpis"):
     k = st.columns(5)
+previo = lambda t: f"12 meses previos: {t}" if ant and base_ritmo == "reciente" else PERIODO
 k[0].metric("Fallas esperadas", num(tot_f.mean()),
-            f"Rango {num(np.percentile(tot_f, LO))} a {num(np.percentile(tot_f, HI))}", **neutro,
+            f"Rango {confianza} %: {num(np.percentile(tot_f, LO))} a {num(np.percentile(tot_f, HI))}", **neutro,
             chart_data=reciente["fallas"].tolist(), chart_type="bar",
-            help=f"Número total de fallas pronosticadas en los próximos {horizonte} meses. El minigráfico muestra las fallas reales de los últimos 24 meses.")
+            help=f"Total pronosticado para los próximos {horizonte} meses. El minigráfico muestra las fallas reales de los últimos 24 meses.")
 k[1].metric("Horas de parada", f"{num(tot_h.mean())} h",
-            f"Escenario alto (P{HI}): {num(np.percentile(tot_h, HI))} h", **neutro,
+            f"Rango {confianza} %: {num(np.percentile(tot_h, LO))} a {num(np.percentile(tot_h, HI))}", **neutro,
             chart_data=reciente["horas"].round(1).tolist(), chart_type="bar",
             help=f"Tiempo total que el proceso estaría detenido por fallas en {horizonte} meses.")
-k[2].metric("Una falla cada", f"{num(an.mtbf_h / 24, 1)} días", f"MTBF = {num(an.mtbf_h, 1)} h", **neutro,
+k[2].metric("Una falla cada", f"{num(an.mtbf_h / 24, 1)} días", previo(f"{num(ant['mtbf_h'] / 24, 1)}" if ant else ""), **neutro,
             chart_data=serie_mtbf, chart_type="area",
-            help="Tiempo medio entre fallas (MTBF). Más alto es mejor. El minigráfico muestra los días entre fallas de cada uno de los últimos 24 meses.")
-k[3].metric("Cada falla detiene", f"{num(an.mttr_h, 1)} h", f"MTTR · mediana {num(np.median(an.paradas), 1)} h", **neutro,
+            help=f"MTBF medido en: {PERIODO.lower()} ({num(an.mtbf_h, 1)} h). Son las horas calendario divididas entre el "
+                 "número de fallas. Más alto es mejor. El minigráfico muestra los días entre fallas de cada mes.")
+k[3].metric("Cada falla detiene", f"{num(an.mttr_h, 1)} h", previo(f"{num(ant['mttr_h'], 1)} h" if ant else ""), **neutro,
             chart_data=serie_mttr, chart_type="area",
-            help="Horas de parada promedio por falla (MTTR), calculadas con la duración de parada de los avisos de SAP. "
-                 "La mediana muestra el caso típico: es menor que el promedio porque unas pocas paradas largas "
-                 "elevan la media.")
-k[4].metric("Disponibilidad por fallas", pct(an.disponibilidad, 1), "Tiempo calendario sin parada", **neutro,
+            help=f"MTTR medido en: {PERIODO.lower()}. Horas de parada divididas entre el número de avisos de falla de SAP. "
+                 f"La parada típica (mediana) es de {num(np.median(an.paradas), 1)} h: es menor que el promedio porque unas "
+                 "pocas paradas largas elevan la media.")
+k[4].metric("Disponibilidad por fallas", pct(an.disponibilidad, 1),
+            previo(pct(ant["disponibilidad"], 1) if ant else ""), **neutro,
             chart_data=serie_disp, chart_type="area",
-            help="Porcentaje del tiempo calendario (24 h, todos los días) en que la línea no estuvo detenida por un "
-                 "aviso de falla de SAP: 1 − MTTR / MTBF, es decir, 1 − horas de parada por falla / horas calendario. "
-                 "No incluye paradas programadas, mantenimiento preventivo, cambios de producto ni otras paradas que no "
-                 "se registran como aviso de falla, por eso no es igual a la disponibilidad del OEE. Se excluyen las "
-                 "duraciones atípicas según «Ajustes avanzados». El minigráfico muestra el valor de cada uno de los "
-                 "últimos 24 meses.")
+            help=f"Medida en: {PERIODO.lower()}. Porcentaje del tiempo calendario (24 h, todos los días) sin parada por "
+                 "avisos de falla de SAP: 1 − horas de parada / horas calendario" + (f" de las {n_lineas} líneas" if n_lineas > 1 else "") +
+                 ". No incluye paradas programadas, mantenimiento preventivo ni cambios de producto, por eso no es igual "
+                 "a la disponibilidad del OEE.")
+
+st.markdown("<div class='bloques'>" + "".join(f"<div><h4>{t}</h4>{_html(x)}</div>" for t, x in res["bloques"]) + "</div>",
+            unsafe_allow_html=True)
 
 
 # ── Gráficos reutilizables ─────────────────────────────────────────────────
 
-ESCALA_ESCENARIOS = [[0, "#c0392b"], [0.3, "#a05ca8"], [0.55, "#5b6fd6"], [0.8, "#2f8fd0"], [1, "#1b9aaa"]]
+# Divergente: menos de lo típico (verde azulado) → típico (gris) → más de lo típico (rojo)
+ESCALA_ESCENARIOS = [[0, "#0f8292"], [0.25, "#6bb3bd"], [0.5, "#b4bfca"], [0.75, "#dd9180"], [1, "#b93424"]]
 MES_CORTO = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"]
 N_LINEAS = 80 if MOVIL else 150
+
+
+def eje_meses(meses, maximo: int = 12) -> dict:
+    """Marcas de mes sin inclinar: el año aparece solo en la primera y en cada enero."""
+    paso = max(1, int(np.ceil(len(meses) / (6 if MOVIL else maximo))))
+    marcas, textos, anio = [], [], None
+    for m in list(meses)[::paso]:
+        marcas.append(m)
+        textos.append(MES_CORTO[m.month - 1] + (f"<br>{m.year}" if m.year != anio else ""))
+        anio = m.year
+    return dict(tickvals=marcas, ticktext=textos, tickangle=0)
 
 
 def etiqueta_mes(ts: pd.Timestamp) -> str:
@@ -591,6 +674,10 @@ def trayectorias(col: str, matriz: np.ndarray, titulo: str, unidad: str) -> go.F
                         marker=dict(color=FONDO, size=10, line=dict(color=NAVY, width=2), symbol="diamond"),
                         hovertemplate=(f"Registrado hasta el {m['corte']:%d/%m}: %{{y:,.0f}} {unidad}<extra></extra>"),
                         row=1, col=1)
+    for p in (LO, HI):
+        fig.add_scatter(x=meses, y=np.percentile(matriz, p, axis=0), mode="lines", showlegend=False,
+                        line=dict(color=NAVY, width=1.4, dash="dot"),
+                        hovertemplate=f"P{p} %{{x|%m/%Y}}: %{{y:,.0f}} {unidad}<extra></extra>", row=1, col=1)
     media = matriz.mean(0)
     fig.add_scatter(x=x_tray, y=[ancla_y, *media], mode="lines+markers", name="Pronóstico para planear (media)",
                     line=dict(color="#111111", width=2.5, dash="dash"),
@@ -609,8 +696,7 @@ def trayectorias(col: str, matriz: np.ndarray, titulo: str, unidad: str) -> go.F
                            text=f"<b>{etiqueta_mes(meses[-1])}: {num(p_lo)}–{num(p_hi)} {unidad} (IC {confianza} %)</b>",
                            font=dict(size=10, color=NAVY))
         estilo(fig, 470, titulo)
-        fig.update_layout(hovermode="closest", margin=dict(l=4, r=8, t=26, b=8),
-                          legend=dict(orientation="h", yanchor="top", y=-0.1, x=0, font=dict(size=10)))
+        fig.update_layout(hovermode="closest", margin=dict(l=4, r=8, t=26, b=34), showlegend=False)
         return fig
     if np.allclose(ultimo % 1, 0):
         paso = max(1, int(np.ceil((ultimo.max() - ultimo.min() + 1) / 25)))
@@ -645,36 +731,65 @@ def trayectorias(col: str, matriz: np.ndarray, titulo: str, unidad: str) -> go.F
     fig.update_yaxes(range=[0, techo], ticksuffix=f" {unidad}" if unidad == "h" else "", gridcolor=rgba(GRIS, 0.2),
                      griddash="dot", zeroline=True, row=1, col=1)
     estilo(fig, 520, titulo)
-    fig.update_layout(hovermode="closest", bargap=0, margin=dict(l=10, r=40, t=34, b=60),
-                      legend=dict(orientation="h", yanchor="top", y=-0.08, x=0))
+    fig.update_layout(hovermode="closest", bargap=0, margin=dict(l=10, r=40, t=34, b=44), showlegend=False)
     return fig
 
 
 def leyenda_trayectorias() -> None:
     items = [
-        (f"background:linear-gradient(90deg,{ESCALA_ESCENARIOS[0][1]},{ESCALA_ESCENARIOS[2][1]},{ESCALA_ESCENARIOS[-1][1]})",
-         "Escenarios: rojo = bajos · morado = típicos · verde‑azul = altos"),
         (f"background:{NAVY};height:4px", "Real"),
-        ("background:repeating-linear-gradient(90deg,#111 0 6px,transparent 6px 10px)", "Pronóstico para planear (media)"),
-        (f"background:{rgba(AZUL, .18)};height:12px", "Zona proyectada"),
+        ("background:repeating-linear-gradient(90deg,#111 0 6px,transparent 6px 10px)", "Promedio de los escenarios"),
+        (f"background:repeating-linear-gradient(90deg,{NAVY} 0 2px,transparent 2px 5px);height:2px", f"Rango de {confianza} % de cada mes"),
+        ("background:linear-gradient(90deg," + ",".join(c for _, c in ESCALA_ESCENARIOS) + ")",
+         "Escenarios: de menos a más en todo el período"),
     ]
-    if MOVIL:
-        items[0] = (items[0][0], "Escenarios: rojo = bajos · azul verdoso = altos")
+    if an.mes_en_curso:
+        items.append((f"background:{FONDO};border:2px solid {NAVY};width:7px;height:7px;transform:rotate(45deg)", "Mes en curso, hasta hoy"))
     st.markdown("<div class='leyenda'>" + "".join(f"<span><i class='sw' style='{e}'></i>{t}</span>" for e, t in items)
-                + ("" if MOVIL else "<span>· Panel derecho: distribución del último mes</span>") + "</div>",
-                unsafe_allow_html=True)
+                + "</div>", unsafe_allow_html=True)
+
+
+def evolucion(col: str, matriz: np.ndarray, unidad: str) -> go.Figure:
+    """Acumulado móvil de 12 meses: el pasado real y su continuación según el pronóstico."""
+    real = an.mensual.loc[~an.mensual["parcial"], col]
+    movil = real.rolling(12).sum().dropna().tail(24 if MOVIL else 48)
+    previos = np.tile(real.tail(11).to_numpy(dtype=float), (len(matriz), 1))
+    acum = np.cumsum(np.hstack([np.zeros((len(matriz), 1)), previos, matriz]), axis=1)
+    futuro = acum[:, 12:] - acum[:, :-12]
+    x = [movil.index[-1], *sim.meses]
+    curva = lambda v: [movil.iloc[-1], *v]
+    lo_, hi_ = np.percentile(futuro, [LO, HI], axis=0)
+    fig = go.Figure()
+    fig.add_scatter(x=x, y=curva(hi_), mode="lines", line=dict(width=0), showlegend=False, hoverinfo="skip")
+    fig.add_scatter(x=x, y=curva(lo_), mode="lines", line=dict(width=0), fill="tonexty", fillcolor=rgba(AZUL, .18),
+                    name=f"Rango de {confianza} %", hoverinfo="skip")
+    fig.add_scatter(x=x, y=curva(futuro.mean(0)), mode="lines", name="Pronóstico (promedio)",
+                    line=dict(color=AZUL, width=2.5, dash="dash"), customdata=np.stack([curva(lo_), curva(hi_)], axis=-1),
+                    hovertemplate=f"%{{x|%m/%Y}}: %{{y:,.0f}} {unidad} (%{{customdata[0]:,.0f}} a %{{customdata[1]:,.0f}})<extra></extra>")
+    fig.add_scatter(x=movil.index, y=movil, mode="lines", name="Real", line=dict(color=NAVY, width=3),
+                    hovertemplate=f"12 meses hasta %{{x|%m/%Y}}: %{{y:,.0f}} {unidad}<extra></extra>")
+    for xx, yy, anc, col_t in [(movil.index[-1], movil.iloc[-1], "bottom", NAVY), (x[-1], futuro[:, -1].mean(), "bottom", AZUL)]:
+        fig.add_scatter(x=[xx], y=[yy], mode="markers+text", marker=dict(size=9, color=col_t, line=dict(color=FONDO, width=2)),
+                        text=[f"<b>{num(yy)}</b>"], textposition="top center", textfont=dict(color=NAVY, size=12),
+                        showlegend=False, hoverinfo="skip", cliponaxis=False)
+    marcas = pd.date_range(movil.index[0], x[-1], freq="6MS")
+    fig.update_xaxes(tickvals=marcas, ticktext=[etiqueta_mes(t) for t in marcas], showgrid=False)
+    fig.update_yaxes(rangemode="tozero")
+    estilo(fig, 360, f"{'Fallas' if col == 'fallas' else 'Horas de parada'} acumuladas en cada ventana de 12 meses")
+    fig.update_layout(hovermode="closest")
+    return fig
 
 
 def histograma(valores: np.ndarray, titulo: str, eje: str, color: str) -> go.Figure:
     fig = go.Figure(go.Histogram(x=valores, nbinsx=50, marker_color=rgba(color, 0.55),
                                  marker_line=dict(color=color, width=0.5),
                                  hovertemplate="%{x}<br>%{y} escenarios<extra></extra>"))
-    for p, c, d, txt, xa, ya in [(LO, VERDE, "dash", "Bajo", "right", 1.0), (50, AMBAR, "solid", "Más probable", "center", 1.075),
-                                 (HI, ROJO, "dash", "Alto", "left", 1.0)]:
+    for p, c, d, txt, xa, ya in [(LO, GRIS, "dash", "Bajo", "right", 1.0), (50, NAVY, "solid", "Central", "center", 1.075),
+                                 (HI, GRIS, "dash", "Alto", "left", 1.0)]:
         v = np.percentile(valores, p)
         fig.add_vline(x=v, line=dict(color=c, dash=d, width=2))
         fig.add_annotation(x=v, y=ya, yref="paper", xanchor=xa, yanchor="bottom", showarrow=False,
-                           text=f"<b>{txt}: {num(v)}</b>", font=dict(color=c, size=12), bgcolor="rgba(255,255,255,.85)")
+                           text=f"<b>{txt}: {num(v)}</b>", font=dict(color=NAVY, size=12))
     fig.update_layout(xaxis_title=eje, yaxis_title="Número de escenarios", showlegend=False, bargap=0.05)
     estilo(fig, 370, titulo)
     fig.update_layout(margin=dict(t=92), title_y=0.97)
@@ -694,7 +809,7 @@ def ficha_equipo(eq: str) -> None:
         return
     f = fila.iloc[0]
     st.markdown(f"<div class='sec' style='margin-top:0'><div class='sec-t'>{eq}</div>"
-                f"<div class='sec-s'>Causa principal: {str(f['Causa principal']).lower()} · modelo: {f['Modelo']}</div></div>",
+                f"<div class='sec-s'>Causa principal: {str(f['Causa principal']).lower()} · {num(f['Fallas 12 m'])} fallas en los últimos 12 meses</div></div>",
                 unsafe_allow_html=True)
     with st.container(key="kpis_ficha"):
         c = st.columns(4)
@@ -704,13 +819,16 @@ def ficha_equipo(eq: str) -> None:
     c[3].metric("Cada falla detiene", _f(f["MTTR (h)"], 1, " h"), border=True)
     st.markdown(
         f"Falló **{num(len(hist_eq))} veces** desde {nv.mes(hist_eq['inicio'].iloc[0])}; la última fue el "
-        f"**{hist_eq['inicio'].iloc[-1]:%d/%m/%Y}** (hace {num(f['Días sin falla'])} días). Con su patrón, la probabilidad "
-        f"de que vuelva a fallar en los próximos {ventana} días es **{pct(f['Prob. falla'])}**; en promedio se esperan "
-        f"**{_f(f['Fallas esperadas'], 2)} fallas** y **{_f(f['Horas esperadas'], 1, ' h')}** de parada en ese lapso.")
+        f"**{hist_eq['inicio'].iloc[-1]:%d/%m/%Y}** (hace {num(f['Días sin falla'])} días). Con su ritmo de fallas, dando más "
+        f"peso a lo reciente, la probabilidad de que falle en los próximos {ventana} días es **{pct(f['Prob. falla'])}**; en "
+        f"promedio se esperan **{_f(f['Fallas esperadas'], 2)} fallas** y **{_f(f['Horas esperadas'], 1, ' h')}** de parada.")
     fig = go.Figure()
-    for i, (causa, g) in enumerate(hist_eq.groupby("causa")):
+    principales = hist_eq["causa"].value_counts().index[:4].tolist()
+    grupo = hist_eq["causa"].where(hist_eq["causa"].isin(principales), "Otros")
+    for i, causa in enumerate([*principales, *(["Otros"] if (grupo == "Otros").any() else [])]):
+        g = hist_eq[grupo == causa]
         fig.add_scatter(x=g["inicio"], y=g["duracion_h"], mode="markers", name=str(causa).capitalize(),
-                        marker=dict(size=10, color=SECUENCIA[i % len(SECUENCIA)], opacity=.85, line=dict(color="white", width=1)),
+                        marker=dict(size=10, color=SECUENCIA[i] if i < 4 else GRIS, opacity=.85, line=dict(color="white", width=1)),
                         customdata=np.stack([g["sintoma"].astype(str), g["detalle_causa"].astype(str)], axis=-1),
                         hovertemplate="%{x|%d/%m/%Y} · %{y:.1f} h<br>%{customdata[0]}<br>%{customdata[1]}<extra></extra>")
     dur = hist_eq["duracion_h"]
@@ -727,622 +845,635 @@ def ficha_equipo(eq: str) -> None:
     st.caption("Últimos 8 avisos del equipo.")
 
 
-# ── Pestañas ───────────────────────────────────────────────────────────────
+# ── Pestañas (solo se calcula y dibuja la que está abierta) ────────────────
 
-alcance = abs(hash((proceso, tuple(causas), tuple(equipos), horizonte, str(desde)))) % 10**8
+alcance = abs(hash((proceso, tuple(causas), tuple(equipos), horizonte, str(desde), base_ritmo))) % 10**8
 
-tabs = st.tabs([
-    ":material/trending_up: ¿Cuántas fallas?",
-    ":material/build: ¿Qué equipos?",
-    ":material/search: ¿Por qué falla?",
-    ":material/flag: ¿Cumpliré la meta?",
-    ":material/tune: ¿Y si mejoro?",
-    ":material/compare_arrows: Comparar líneas",
-    ":material/verified: ¿Es confiable?",
-    ":material/science: Análisis técnico",
-    ":material/picture_as_pdf: Informe PDF",
-    ":material/menu_book: Glosario",
-])
+# Los valores escritos en una pestaña se conservan aunque esa pestaña no esté abierta.
+PERSISTENTES = ("meta_mes_", "presupuesto_", "meta_total_", "plan_", "umbral_", "mes_exp_", "secciones_pdf",
+                "autor_pdf", "notas_pdf", "medir", "ver_val", "ver_pron")
+for clave in list(st.session_state):
+    if str(clave).startswith(PERSISTENTES):
+        st.session_state[clave] = st.session_state[clave]
 
-# 1. ¿Cuántas fallas vienen?
-with tabs[0]:
-    seccion("Escenarios de fallas por mes", f"{num(min(N_LINEAS, n_sim))} de {num(n_sim)} futuros simulados, coloreados según su nivel")
-    leyenda_trayectorias()
-    st.plotly_chart(trayectorias("fallas", sim.fallas, None, "fallas"), width="stretch", theme=None, config=CONFIG_GRAF)
-    conclusion("info", nv.lectura_trayectorias(sim.meses, sim.fallas, an.mensual, LO, HI, confianza, "fallas",
-                                               n_sim, min(N_LINEAS, n_sim), an.mes_en_curso))
 
-    with st.container(border=True, key="explorar"):
-        seccion("Explorar un mes del pronóstico", "Mueva los controles: la probabilidad se recalcula al instante")
-        x1, x2 = st.columns([1, 1.7], gap="large")
-        mes_i = x1.select_slider("Mes", options=list(range(len(sim.meses))), key=f"mes_exp_{alcance}",
-                                 format_func=lambda i: nv.mes(sim.meses[i]).capitalize())
-        col_mes = sim.fallas[:, mes_i].astype(int)
-        tope = max(int(sim.fallas.max()), 1)          # mismo eje para todos los meses
-        umbral = x1.slider("Umbral de fallas", 0, tope, int(np.median(sim.fallas)), key=f"umbral_{alcance}",
-                           help="La zona roja del gráfico son los escenarios que superan este número.")
-        p_mas = (col_mes > umbral).mean()
-        cuentas = np.bincount(col_mes, minlength=tope + 1)
-        prob_k = cuentas / cuentas.sum()
-        x1.metric(f"Probabilidad de más de {umbral} fallas", pct(p_mas), **neutro)
-        x1.metric("Lo más probable", f"{num(int(prob_k.argmax()))} fallas",
-                  f"{confianza} % entre {num(np.percentile(col_mes, LO))} y {num(np.percentile(col_mes, HI))}", **neutro)
-        k_vals = np.arange(tope + 1)
-        fig = go.Figure(go.Bar(x=k_vals, y=prob_k, marker_color=[rgba(ROJO, .75) if v > umbral else rgba(AZUL, .7) for v in k_vals],
-                               hovertemplate="%{x} fallas: %{y:.1%} de los escenarios<extra></extra>"))
-        fig.add_vline(x=umbral + .5, line=dict(color=NAVY, dash="dash", width=1.5))
-        fig.add_annotation(x=umbral + .5, y=1, yref="paper", xanchor="left", yanchor="top", showarrow=False, xshift=6,
-                           text=f"<b>{pct(p_mas)}</b> supera {umbral}", font=dict(color=ROJO, size=12))
-        fig.update_layout(bargap=.12, showlegend=False, xaxis_title="Fallas en el mes",
-                          yaxis=dict(title="Probabilidad", tickformat=".0%"))
-        x2.plotly_chart(estilo(fig, 330, f"{nv.mes(sim.meses[mes_i]).capitalize()}: probabilidad de cada número de fallas"),
-                        width="stretch", theme=None, config=CONFIG_GRAF)
-    como_leer(
-        f"- **¿Por qué tantas líneas?** Ningún pronóstico de un solo número acierta. El modelo simula {num(n_sim)} futuros "
-        f"posibles a partir del historial y aquí se dibujan {min(N_LINEAS, n_sim)}, escogidos para representar todo el rango.\n"
-        "- **Color de cada línea**: según cuántas fallas acumula ese escenario en todo el período. Verde‑azul = años con "
-        "muchas fallas; morado = años típicos; rojo = años con pocas fallas.\n"
-        "- **Línea negra punteada con círculos**: el promedio de todos los escenarios. Es la cifra para presupuestar y planear.\n"
-        "- **Línea azul oscura**: lo que realmente ocurrió. Todas las simulaciones parten del último mes real.\n"
-        "- **Panel derecho**: cuántos escenarios terminan en cada valor en el último mes. La campana alta indica el "
-        f"resultado más probable; entre las líneas P{LO} y P{HI} quedan {confianza // 10} de cada 10 escenarios.\n"
-        "- Que una línea suba mucho un mes no es una predicción de ese mes: es un futuro posible entre miles.")
+def inicial(clave: str, valor) -> str:
+    st.session_state.setdefault(clave, valor)
+    return clave
 
-    seccion("Escenarios de horas de parada por mes", "Mismo ejercicio, medido en tiempo de línea detenida")
-    leyenda_trayectorias()
-    st.plotly_chart(trayectorias("horas", sim.horas, None, "h"), width="stretch", theme=None, config=CONFIG_GRAF)
-    conclusion("info", nv.lectura_trayectorias(sim.meses, sim.horas, an.mensual.rename(columns={"horas": "h"}), LO, HI,
-                                               confianza, "h", n_sim, min(N_LINEAS, n_sim), an.mes_en_curso, resumida=True))
-    with st.expander("Ver la tabla mes a mes", icon=":material/table:"):
-        tabla = sim.tabla(LO, HI)
-        tabla.columns = ["Mes", "Fallas (escenario bajo)", "Fallas (más probable)", "Fallas (promedio)",
-                         "Fallas (escenario alto)", "Probabilidad de al menos 1 falla",
-                         "Horas (escenario bajo)", "Horas (más probable)", "Horas (promedio)", "Horas (escenario alto)"]
-        st.dataframe(tabla, hide_index=True, width="stretch", column_config={
-            "Probabilidad de al menos 1 falla": st.column_config.ProgressColumn(format="percent", min_value=0, max_value=1),
-            **{c: st.column_config.NumberColumn(format="%.1f") for c in tabla.columns[1:] if "Probabilidad" not in c},
+
+K_MES = inicial(f"meta_mes_{alcance}", int(np.ceil(np.percentile(sim.fallas, 50))))
+K_HORAS = inicial(f"presupuesto_{alcance}", int(np.round(np.percentile(tot_h, 50), -1)))
+K_TOTAL = inicial(f"meta_total_{alcance}", int(np.round(np.percentile(tot_f, 50))))
+meta_mes, presupuesto, meta_total = (int(st.session_state[c]) for c in (K_MES, K_HORAS, K_TOTAL))
+
+top = rq.sort_values("Horas parada", ascending=False)
+acum = top["Horas parada"].cumsum() / max(top["Horas parada"].sum(), 1e-9)
+n80 = int((acum < 0.8).sum() + 1)
+base_lineas = datos[datos["inicio"] >= pd.Timestamp(desde)]
+
+t_pron, t_equipos, t_causas, t_metas, t_lineas, t_val, t_inf = st.tabs(
+    ["Pronóstico", "Equipos", "Causas", "Metas y plan", "Líneas", "Validación", "Informe y método"],
+    key="pestana", on_change="rerun")
+
+# 1. Pronóstico
+if t_pron.open:
+    with t_pron:
+        ver = st.segmented_control("Ver en", ["fallas", "horas"], key=inicial("ver_pron", "fallas"), label_visibility="collapsed",
+                                   format_func={"fallas": "Número de fallas", "horas": "Horas de parada"}.get) or "fallas"
+        en_h = ver == "horas"
+        matriz, unid = (sim.horas, "h") if en_h else (sim.fallas, "fallas")
+        seccion("Escenarios de horas de parada por mes" if en_h else "Escenarios de fallas por mes",
+                f"{num(min(N_LINEAS, n_sim))} de {num(n_sim)} futuros simulados")
+        leyenda_trayectorias()
+        grafico(trayectorias(ver, matriz, None, unid))
+        conclusion("info", nv.lectura_trayectorias(
+            sim.meses, matriz, an.mensual.rename(columns={"horas": "h"}) if en_h else an.mensual, LO, HI, confianza,
+            unid, n_sim, min(N_LINEAS, n_sim), an.mes_en_curso))
+        if len(an.mensual) > 24:
+            grafico(evolucion(ver, matriz, unid))
+            st.caption("Cada punto suma los 12 meses anteriores: suaviza las subidas y bajadas de un mes a otro y deja ver "
+                       "hacia dónde va la línea. La franja es el rango del pronóstico.")
+
+        with st.container(border=True, key="explorar"):
+            seccion("Explorar un mes", "Elija un mes y un número de fallas para ver qué tan probable es superarlo")
+            x1, x2 = st.columns([1, 1.7], gap="large")
+            mes_i = x1.select_slider("Mes", options=list(range(len(sim.meses))), key=inicial(f"mes_exp_{alcance}", 0),
+                                     format_func=lambda i: nv.mes(sim.meses[i]).capitalize())
+            col_mes = sim.fallas[:, mes_i].astype(int)
+            tope = max(int(np.percentile(sim.fallas, 99.8)), 1)          # mismo eje para todos los meses
+            umbral = x1.slider("Número de fallas", 0, tope, key=inicial(f"umbral_{alcance}", int(np.median(sim.fallas))))
+            p_mas = (col_mes > umbral).mean()
+            cuentas = np.bincount(np.minimum(col_mes, tope), minlength=tope + 1)
+            prob_k = cuentas / cuentas.sum()
+            x1.metric(f"Probabilidad de más de {umbral} fallas", pct(p_mas),
+                      f"Rango {confianza} % del mes: {num(np.percentile(col_mes, LO))} a {num(np.percentile(col_mes, HI))}", **neutro)
+            k_vals = np.arange(tope + 1)
+            fig = go.Figure(go.Bar(x=k_vals, y=prob_k, marker_color=[AZUL if v > umbral else "#b4c4d6" for v in k_vals],
+                                   marker_cornerradius=3, hovertemplate="%{x} fallas: %{y:.1%} de los escenarios<extra></extra>"))
+            fig.add_annotation(x=1, y=1, xref="paper", yref="paper", xanchor="right", yanchor="top", showarrow=False,
+                               text=f"<b>{pct(p_mas)}</b> de los escenarios supera {umbral}", font=dict(color=NAVY, size=12.5))
+            fig.update_layout(bargap=.14, showlegend=False, xaxis_title="Fallas en el mes",
+                              yaxis=dict(title="Probabilidad", tickformat=".0%"))
+            grafico(estilo(fig, 330, nv.mes(sim.meses[mes_i]).capitalize()), x2)
+        with st.expander("Ver la tabla mes a mes", icon=":material/table:"):
+            tabla = sim.tabla(LO, HI)
+            tabla.columns = ["Mes", f"Fallas P{LO}", "Fallas central (P50)", "Fallas promedio", f"Fallas P{HI}",
+                             "Probabilidad de al menos 1 falla", f"Horas P{LO}", "Horas central (P50)", "Horas promedio", f"Horas P{HI}"]
+            tabla["Probabilidad de al menos 1 falla"] *= 100
+            st.dataframe(tabla.round(1), hide_index=True, width="stretch", column_config={
+                "Probabilidad de al menos 1 falla": st.column_config.ProgressColumn(format="%.0f %%", min_value=0, max_value=100),
+                **{c: st.column_config.NumberColumn(format="localized") for c in tabla.columns[1:] if "Probabilidad" not in c},
+            })
+        como_leer(
+            f"- **Por qué tantas líneas**: el modelo simula {num(n_sim)} futuros posibles y aquí se dibujan "
+            f"{min(N_LINEAS, n_sim)}, escogidos para representar todo el rango.\n"
+            "- **Color de cada línea**: cuánto acumula ese escenario en todo el período. Verde azulado, menos de lo "
+            "típico; gris, lo típico; rojo, más de lo típico.\n"
+            "- **Línea negra punteada**: el promedio de todos los escenarios. Es la cifra para planear.\n"
+            f"- **Líneas de puntos**: entre ellas queda cada mes en {confianza} de cada 100 escenarios.\n"
+            "- **Panel derecho**: cuántos escenarios terminan en cada valor en el último mes.\n"
+            "- Que una línea suba mucho un mes no es una predicción de ese mes: es un futuro posible entre miles.")
+
+# 2. Equipos
+if t_equipos.open:
+    with t_equipos:
+        conclusion("info", nv.lectura_equipos(rq, ventana, n80, u12["fallas"] / u12["dias"]))
+        n_top, largo = (8, 22) if MOVIL else (12, 40)
+        cuenta_n = pd.Series([nv.equipo(e) for e in rq["Equipo"]]).value_counts()
+
+        def recorta(e: str) -> str:
+            t = nv.equipo(e) if cuenta_n.get(nv.equipo(e), 1) == 1 else e        # el código solo si hace falta distinguir
+            return t if len(t) <= largo else t[:largo - 2] + "…"
+        opciones_eq = top["Equipo"].tolist()
+        if st.session_state.get("ficha_eq") not in opciones_eq:
+            st.session_state["ficha_eq"] = None
+
+        g1, g2 = st.columns(2)
+        sel = rq.nlargest(n_top, "Horas esperadas").iloc[::-1]
+        st.session_state["_pareto_eq"] = sel["Equipo"].tolist()
+        fig = go.Figure(go.Bar(
+            y=[recorta(e) for e in sel["Equipo"]], x=sel["Horas esperadas"], orientation="h", marker_color=AZUL,
+            marker_cornerradius=3, text=[f"{num(v, 1)} h" for v in sel["Horas esperadas"]], textposition="outside",
+            cliponaxis=False, customdata=np.stack([sel["Equipo"], sel["Prob. falla"], sel["Fallas esperadas"], sel["Fallas 12 m"]], axis=-1),
+            hovertemplate="<b>%{customdata[0]}</b><br>%{x:.1f} h esperadas · %{customdata[2]:.2f} fallas esperadas"
+                          "<br>Probabilidad de fallar: %{customdata[1]:.0%}<br>Fallas en 12 meses: %{customdata[3]}<extra></extra>"))
+        fig.update_layout(showlegend=False, bargap=.34, xaxis=dict(visible=False, range=[0, sel["Horas esperadas"].max() * 1.18]))
+        fig.update_yaxes(tickfont=dict(size=10.5))
+        fig = estilo(fig, 440, f"Horas de parada esperadas en {ventana} días")
+        fig.update_yaxes(showgrid=False, showline=False)
+        grafico(fig, g1, key="pareto", on_select=_desde_pareto, selection_mode="points")
+        g1.caption("Haga clic en una barra para abrir la ficha del equipo. Cambie los días en Ajustes avanzados.")
+
+        ce = mf.cambios_equipos(unidad, CORTE, inicio_obs=inicio_obs)
+        if len(ce):
+            orden_s = ce["Señal"].map({"Clara": 0, "Por confirmar": 1, "Variación normal": 2})
+            cam = ce.assign(o=orden_s, m=ce["Cambio"].abs()).sort_values(["o", "m"], ascending=[True, False]).head(n_top).iloc[::-1]
+            nom = [recorta(e) for e in cam["Equipo"]]
+            fig = go.Figure()
+            for y_, a, b, s_ in zip(nom, cam["Antes"], cam["Ahora"], cam["Señal"]):
+                fig.add_scatter(x=[a, b], y=[y_, y_], mode="lines", showlegend=False, hoverinfo="skip",
+                                line=dict(color="#9fb0c2" if s_ == "Variación normal" else NAVY, width=2 if s_ == "Variación normal" else 3.5))
+            plant = "<b>%{customdata[0]}</b><br>12 meses previos: %{customdata[1]} fallas<br>Últimos 12 meses: %{customdata[2]} fallas<br>%{customdata[3]}<extra></extra>"
+            cd = np.stack([cam["Equipo"], cam["Antes"], cam["Ahora"], cam["Señal"]], axis=-1)
+            fig.add_scatter(x=cam["Antes"], y=nom, mode="markers", name="12 meses previos", customdata=cd, hovertemplate=plant,
+                            marker=dict(size=11, color=FONDO, line=dict(color=GRIS, width=2)))
+            fig.add_scatter(x=cam["Ahora"], y=nom, mode="markers", name="Últimos 12 meses", customdata=cd, hovertemplate=plant,
+                            marker=dict(size=12, color=AZUL, line=dict(color=FONDO, width=2)))
+            tope_c = max(cam["Antes"].max(), cam["Ahora"].max())
+            fig.update_xaxes(range=[-.04 * tope_c, tope_c * 1.06], title_text="Fallas")
+            fig.update_yaxes(tickfont=dict(size=10.5))
+            grafico(estilo(fig, 440, "Fallas por equipo: último año frente al anterior"), g2)
+            g2.caption("Trazo oscuro: el cambio supera la variación normal o está por confirmar. Trazo claro: variación normal.")
+        else:
+            g2.info("No hay avisos suficientes para comparar un año con otro.")
+        conclusion("info", nv.lectura_cambios(ce))
+
+        seccion("Todos los equipos", "Marque la casilla de una fila, o elija el equipo en la lista, para abrir su ficha")
+        b1, b2 = st.columns([1, 1.3])
+        filtro = b1.text_input("Buscar equipo", placeholder="Ej.: SOLDADOR, BOMBA, MOTOR…", key="buscar")
+        b2.selectbox("Abrir la ficha de un equipo", opciones_eq, key="ficha_eq", on_change=_desde_selector_equipo,
+                     placeholder="Elija un equipo")
+        vista = rq[rq["Equipo"].str.contains(filtro, case=False, regex=False)] if filtro else rq
+        vista = vista[["Equipo", "Prob. falla", "Fallas esperadas", "Horas esperadas", "Fallas 12 m", "Fallas", "Días sin falla",
+                       "MTTR (h)", "Horas parada", "Causa principal", "Última falla"]].reset_index(drop=True)
+        st.session_state["_lista_eq"] = vista["Equipo"].tolist()
+        st.dataframe(vista.assign(**{"Prob. falla": vista["Prob. falla"] * 100}).round(2), hide_index=True, width="stretch", height=400, key="tabla_eq", on_select=_desde_tabla,
+                     selection_mode="single-row", column_config={
+            "Prob. falla": st.column_config.ProgressColumn(f"Prob. de fallar en {ventana} d", format="%.0f %%",
+                                                           min_value=0, max_value=100),
+            "Fallas esperadas": st.column_config.NumberColumn(f"Fallas esperadas en {ventana} d", format="localized",
+                                                              help="Número medio de fallas en la ventana; puede ser mayor que 1."),
+            "Horas esperadas": st.column_config.NumberColumn("Horas esperadas", format="localized",
+                                                             help="Fallas esperadas × horas de parada por falla del equipo."),
+            "Fallas 12 m": st.column_config.NumberColumn("Fallas en 12 meses"),
+            "Fallas": st.column_config.NumberColumn("Fallas en el historial"),
+            "Días sin falla": st.column_config.NumberColumn(format="%.0f", help="Días desde su última falla."),
+            "MTTR (h)": st.column_config.NumberColumn("Horas por falla", format="localized"),
+            "Horas parada": st.column_config.NumberColumn("Horas perdidas (historial)", format="localized"),
+            "Última falla": st.column_config.DatetimeColumn(format="DD/MM/YYYY"),
         })
+        como_leer(
+            "- **Fallas esperadas**: ritmo de fallas del equipo por los días de la ventana. Los avisos "
+            "recientes pesan más: uno de hace 6 meses pesa la mitad que uno de hoy.\n"
+            "- **Horas esperadas**: fallas esperadas × horas por falla. En equipos con pocas fallas, las horas por falla se "
+            "acercan a la media de la línea, para que una sola parada larga no domine el orden.\n"
+            "- **Cambios**: se comparan los días con falla de los dos últimos años. «Supera la variación normal» significa que sería raro "
+            "ver esa diferencia por azar, aun revisando muchos equipos a la vez. No indica la causa.")
+        if st.session_state.pop("_abrir_ficha", False) and st.session_state.get("ficha_eq"):
+            ficha_equipo(st.session_state["ficha_eq"])
 
-# 2. ¿Qué equipos atender primero?
-with tabs[1]:
-    top = rq.sort_values("Horas parada", ascending=False)
-    acum = top["Horas parada"].cumsum() / top["Horas parada"].sum()
-    n80 = int((acum < 0.8).sum() + 1)
-    conclusion("info", nv.lectura_equipos(rq, ventana, n80))
-    r1, r2, r3 = st.columns(3)
-    r1.metric(f"Fallas esperadas en {ventana} días", num(rq["Fallas esperadas"].sum(), 1), border=True,
-              help="Suma del número esperado de fallas de cada equipo en la ventana.")
-    r2.metric("Equipos con más de 50 % de probabilidad", num((rq["Prob. falla"] > .5).sum()), border=True)
-    r3.metric(f"Horas de parada esperadas en {ventana} días", f"{num(rq['Horas esperadas'].sum())} h", border=True)
-    b1, b2 = st.columns([1, 1.3])
-    filtro = b1.text_input("Buscar equipo", placeholder="Ej.: SOLDADOR, BOMBA, MOTOR…", key="buscar")
-    opciones_eq = top["Equipo"].tolist()
-    if st.session_state.get("ficha_eq") not in opciones_eq:
-        st.session_state["ficha_eq"] = None
-    b2.selectbox("Abrir la ficha de un equipo", opciones_eq, key="ficha_eq", on_change=_desde_selector_equipo,
-                 placeholder="Elija un equipo, o haga clic en la tabla o en el gráfico")
-    vista = rq[rq["Equipo"].str.contains(filtro, case=False, regex=False)] if filtro else rq
-    vista = vista[["Equipo", "Prob. falla", "Fallas esperadas", "Horas esperadas", "Fallas", "Días sin falla", "MTBF (d)", "MTTR (h)",
-                   "Horas parada", "Causa principal", "Última falla", "Modelo"]].reset_index(drop=True)
-    st.session_state["_lista_eq"] = vista["Equipo"].tolist()
-    st.caption("Marque la casilla de una fila para abrir la ficha del equipo: historial de fallas, causas y últimos avisos.")
-    st.dataframe(vista, hide_index=True, width="stretch", height=420, key="tabla_eq", on_select=_desde_tabla,
-                 selection_mode="single-row", column_config={
-        "Prob. falla": st.column_config.ProgressColumn(f"Prob. de fallar en {ventana} d", format="percent",
-                                                       min_value=0, max_value=1),
-        "Fallas esperadas": st.column_config.NumberColumn(f"Fallas esperadas en {ventana} d", format="%.2f",
-                                                          help="Número medio de fallas en la ventana; puede ser mayor que 1."),
-        "Horas esperadas": st.column_config.NumberColumn("Horas de parada esperadas", format="%.1f h",
-                                                         help="Fallas esperadas × horas de parada promedio por falla del equipo."),
-        "Fallas": st.column_config.NumberColumn("Fallas en el historial"),
-        "Días sin falla": st.column_config.NumberColumn(format="%.0f", help="Días desde su última falla."),
-        "MTBF (d)": st.column_config.NumberColumn("Falla cada (días)", format="%.1f"),
-        "MTTR (h)": st.column_config.NumberColumn("Reparación media (h)", format="%.1f"),
-        "Horas parada": st.column_config.NumberColumn("Horas perdidas (historial)", format="%.1f"),
-        "Última falla": st.column_config.DatetimeColumn(format="DD/MM/YYYY"),
-        "Modelo": st.column_config.TextColumn("Modelo usado", help="Weibull si tiene 7 o más fallas; si no, tasa constante."),
-    })
-    como_leer(
-        "- **Prob. de fallar**: qué tan probable es que el equipo falle en la ventana, considerando cuántos días lleva "
-        "sin fallar y su patrón histórico.\n"
-        "- **Fallas esperadas**: número medio de fallas en la ventana. Un equipo que falla seguido puede esperar más de una.\n"
-        "- **Horas de parada esperadas**: fallas esperadas × horas de parada promedio por falla del equipo.\n"
-        "- Un equipo puede tener probabilidad baja pero aparecer arriba si cada falla suya detiene la línea muchas horas.")
-    n_top, largo = (10, 22) if MOVIL else (15, 42)
-    top15 = top.head(n_top).iloc[::-1]
-    corto = [e if len(e) <= largo else e[:largo - 2] + "…" for e in top15["Equipo"]]
-    acum15 = acum.head(n_top).iloc[::-1]
-    st.session_state["_pareto_eq"] = top15["Equipo"].tolist()
-    fig = make_subplots(rows=1, cols=2, shared_yaxes=True, column_widths=[0.78, 0.22], horizontal_spacing=0.02)
-    if MOVIL:
-        fig = make_subplots(rows=1, cols=1)
-    fig.add_bar(y=corto, x=top15["Horas parada"], orientation="h", marker_color=AZUL, name="Horas perdidas",
-                text=[f"{num(v)} h" for v in top15["Horas parada"]], textposition="outside", cliponaxis=False,
-                customdata=top15["Equipo"], hovertemplate="%{customdata}<br>%{x:,.1f} h perdidas<extra></extra>",
-                row=1, col=1)
-    fig.add_scatter(y=corto, x=acum15, mode="lines+markers+text", line=dict(color=AMBAR, width=2.5), name="% acumulado",
-                    marker=dict(size=7, color=AMBAR), text=[pct(v) for v in acum15], textposition="middle right",
-                    textfont=dict(size=10, color=NAVY), hovertemplate="%{x:.1%} del total acumulado<extra></extra>",
-                    row=1, col=2) if not MOVIL else None
-    if not MOVIL:
-        fig.add_vline(x=0.8, line=dict(color=GRIS, dash="dot"), row=1, col=2)
-        fig.update_xaxes(tickformat=".0%", range=[0, 1.15], title_text="Acumulado", row=1, col=2)
-    fig.update_xaxes(title_text="Horas perdidas en el historial", row=1, col=1)
-    fig.update_yaxes(tickfont=dict(size=10.5), showgrid=False)
-    fig.update_layout(showlegend=False, bargap=0.28)
-    st.plotly_chart(estilo(fig, 520, f"Los {n_top} equipos con más horas perdidas · {n80} equipos suman el 80 %"),
-                    width="stretch", theme=None, config=CONFIG_GRAF, key="pareto", on_select=_desde_pareto,
-                    selection_mode="points")
-    st.caption("Haga clic en una barra para abrir la ficha de ese equipo.")
-    como_leer("Diagrama de Pareto. Las barras son las horas perdidas por cada equipo y la línea ámbar el porcentaje "
-              "acumulado. Los equipos que quedan antes de que la línea cruce el 80 % concentran la mayor parte de "
-              "las horas perdidas registradas.")
-    if st.session_state.pop("_abrir_ficha", False) and st.session_state.get("ficha_eq"):
-        ficha_equipo(st.session_state["ficha_eq"])
-
-# 3. ¿Por qué falla?
-with tabs[2]:
-    conclusion("info", nv.lectura_causas(unidad))
-    c1, c2 = st.columns([1.1, 1])
-    metrica = c1.radio("Medir por", ["fallas", "horas"], horizontal=True, key="medir",
-                       format_func={"fallas": "Número de fallas", "horas": "Horas de parada"}.get)
-    jer = unidad.groupby(["causa", "sintoma"]).agg(fallas=("inicio", "size"), horas=("duracion_h", "sum")).reset_index()
-    jer = jer[jer[metrica] > 0].sort_values(metrica, ascending=False)
-    jer["sintoma"] = jer["sintoma"].where(jer.groupby("causa").cumcount() < 4, "OTROS")
-    jer = jer.groupby(["causa", "sintoma"], as_index=False)[metrica].sum()
-    fig = px.sunburst(jer, path=["causa", "sintoma"], values=metrica, color="causa", color_discrete_sequence=SECUENCIA)
-    fig.update_traces(insidetextorientation="radial", insidetextfont=dict(color="white"), marker_line_color=FONDO,
-                      hovertemplate="%{label}<br>%{value:,.0f}<br>%{percentParent:.1%} del grupo<extra></extra>")
-    c1.plotly_chart(estilo(fig, 520, "Tipo de falla (centro) y síntoma (anillo exterior)"), width="stretch", theme=None, config=CONFIG_GRAF)
-    c1.caption("Haga clic en un tipo de falla para ampliarlo; clic en el centro para volver.")
-
-    est = unidad.assign(anio=unidad["inicio"].dt.year, mes=unidad["inicio"].dt.month)
-    piv = est.pivot_table(index="anio", columns="mes", values="inicio", aggfunc="size", fill_value=0)
-    piv = piv.reindex(columns=range(1, 13), fill_value=0)
-    meses_es = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"]
-    fig = px.imshow(piv.values, x=meses_es, y=[str(a) for a in piv.index], text_auto=True, aspect="auto",
-                    color_continuous_scale=[[0, "#eef3f8"], [0.5, "#6fa8dc"], [1, "#0b4f94"]], labels=dict(color="Fallas"))
-    fig.update_traces(hovertemplate="%{y} %{x}: %{z} fallas<extra></extra>")
-    c2.plotly_chart(estilo(fig, 300, "¿Hay meses del año con más fallas?"), width="stretch", theme=None, config=CONFIG_GRAF)
-    c2.caption("Cada celda es el número de fallas de ese mes. Columnas oscuras repetidas año tras año indican estacionalidad.")
-
-    det = unidad.groupby("detalle_causa").agg(fallas=("inicio", "size"), horas=("duracion_h", "sum"))
-    det = det.sort_values(metrica, ascending=True).tail(10)
-    fig = go.Figure(go.Bar(y=det.index, x=det[metrica], orientation="h", marker_color=rgba(VIOLETA, .7),
-                           hovertemplate="%{y}: %{x:,.0f}<extra></extra>"))
-    c2.plotly_chart(estilo(fig, 320, "Las 10 causas raíz más frecuentes"), width="stretch", theme=None, config=CONFIG_GRAF)
-
-    tendencia = unidad.set_index("inicio").groupby("causa").resample("QS").size().unstack(0).fillna(0)
-    fig = px.area(tendencia, color_discrete_sequence=SECUENCIA,
-                  labels=dict(value="Fallas por trimestre", inicio="Trimestre", causa="Tipo de falla"))
-    fig.update_layout(legend_title_text="", xaxis_title=None)
-    st.plotly_chart(estilo(fig, 360, "¿Qué tipo de falla está creciendo o bajando?"), width="stretch", theme=None, config=CONFIG_GRAF)
-    st.caption("Cada franja de color es un tipo de falla; su grosor es el número de fallas de cada trimestre.")
-
-# 4. ¿Cumpliré mi meta?
-with tabs[3]:
-    st.markdown("Escriba sus metas y el modelo calcula la probabilidad de cumplirlas con miles de escenarios posibles.")
-    e1, e2, e3 = st.columns(3)
-    meta_mes = e1.number_input("Meta: máximo de fallas por mes", 0, 500,
-                               int(np.ceil(np.percentile(sim.fallas, 50))), step=1, key=f"meta_mes_{alcance}")
-    presupuesto = e2.number_input(f"Presupuesto de horas de parada ({horizonte} meses)", 0, 100000,
-                                  int(np.round(np.percentile(tot_h, 50), -1)), step=10, key=f"presupuesto_{alcance}")
-    meta_total = e3.number_input(f"Meta de fallas totales ({horizonte} meses)", 0, 100000,
-                                 int(np.round(np.percentile(tot_f, 50))), step=5, key=f"meta_total_{alcance}")
-    tono_meta, texto_meta = nv.lectura_escenarios(sim.fallas, meta_mes, tot_h, presupuesto, tot_f, meta_total, horizonte)
-    conclusion(tono_meta, texto_meta)
-
-    m1, m2, m3 = st.columns(3)
-    m1.metric("Meses que superarían la meta mensual", f"{num((sim.fallas > meta_mes).sum(1).mean(), 1)} de {horizonte}",
-              border=True)
-    m2.metric("Probabilidad de exceder el presupuesto de horas", pct((tot_h > presupuesto).mean()), border=True)
-    m3.metric("Probabilidad de exceder la meta de fallas", pct((tot_f > meta_total).mean()), border=True)
-
-    c3, c4 = st.columns(2)
-    prob_mes = (sim.fallas > meta_mes).mean(0)
-    fig = go.Figure(go.Bar(x=sim.meses, y=prob_mes,
-                           marker_color=[ROJO if p > .5 else (AMBAR if p > .2 else VERDE) for p in prob_mes],
-                           text=[pct(p) for p in prob_mes], textposition="outside",
-                           hovertemplate="%{x|%m/%Y}: %{y:.1%}<extra></extra>"))
-    fig.update_layout(yaxis=dict(tickformat=".0%", range=[0, 1.1], title="Probabilidad"),
-                      xaxis=dict(tickvals=list(sim.meses), ticktext=[etiqueta_mes(m) for m in sim.meses]))
-    c3.plotly_chart(estilo(fig, 360, f"Probabilidad de pasar de {meta_mes} fallas en cada mes"), width="stretch", theme=None, config=CONFIG_GRAF)
-    c3.caption("Verde: menos de 20 % de riesgo · Ámbar: entre 20 % y 50 % · Rojo: más probable fallar la meta que cumplirla.")
-
-    xs = np.sort(tot_h)
-    fig = go.Figure(go.Scatter(x=xs, y=1 - np.arange(len(xs)) / len(xs), line=dict(color=ROJO, width=3),
-                               fill="tozeroy", fillcolor=rgba(ROJO, 0.12),
-                               hovertemplate="Probabilidad de llegar a %{x:,.0f} h o más: %{y:.1%}<extra></extra>"))
-    pu = (tot_h >= presupuesto).mean()
-    fig.add_vline(x=presupuesto, line=dict(color=GRIS, dash="dash"))
-    fig.add_annotation(x=presupuesto, y=pu, text=f"Su presupuesto: {pct(pu)} de excederlo", showarrow=True,
-                       arrowcolor=GRIS, ax=60, ay=-40)
-    fig.update_layout(xaxis_title=f"Horas de parada en {horizonte} meses",
-                      yaxis=dict(title="Probabilidad de llegar a ese valor o más", tickformat=".0%"), showlegend=False)
-    c4.plotly_chart(estilo(fig, 360, "¿Qué tan probable es perder X horas o más?"), width="stretch", theme=None, config=CONFIG_GRAF)
-    c4.caption("Lea la curva así: elija un número de horas en el eje inferior y suba hasta la curva; "
-               "la altura es la probabilidad de perder esas horas o más.")
-
-    c5, c6 = st.columns(2)
-    c5.plotly_chart(histograma(tot_f, f"Todos los escenarios de fallas en {horizonte} meses", "Fallas totales", AZUL),
-                    width="stretch", theme=None, config=CONFIG_GRAF)
-    c6.plotly_chart(histograma(tot_h, f"Todos los escenarios de horas de parada en {horizonte} meses", "Horas totales", ROJO),
-                    width="stretch", theme=None, config=CONFIG_GRAF)
-    como_leer(f"Cada barra cuenta cuántos de los {num(n_sim)} futuros simulados terminaron con ese total. La línea "
-              "ámbar es el resultado más probable; entre las líneas verde y roja queda el "
-              f"{confianza} % de los escenarios. Una campana ancha significa más incertidumbre.")
-
-# 5. ¿Y si mejoro? Simulador de plan de mantenimiento
-with tabs[4]:
-    st.markdown("Pruebe un plan de mantenimiento **antes de ejecutarlo**: elija qué va a atacar, cuánto espera mejorar "
-                "y desde cuándo. El resultado se recalcula al instante sobre los mismos escenarios simulados.")
-    p1, p2 = st.columns([1.15, 1], gap="large")
-    foco = p1.segmented_control("¿Qué va a atacar?", ["equipos", "causas", "todo"], default="equipos", key="plan_foco",
-                                format_func={"equipos": "Equipos críticos", "causas": "Tipos de falla",
-                                             "todo": "Toda la línea"}.get) or "equipos"
-    rec = unidad[unidad["inicio"] >= CORTE - pd.DateOffset(months=24)]
-    rec = rec if len(rec) >= 10 else unidad
-    if foco == "equipos":
-        opciones = rec.groupby("equipo")["duracion_h"].sum().sort_values(ascending=False).index.tolist()
-        sel_plan = p1.multiselect("Equipos incluidos en el plan", opciones, default=opciones[:3], key=f"plan_eq_{alcance}",
-                                  help="Ordenados por horas perdidas en los últimos 24 meses.")
-        en_plan = rec["equipo"].isin(sel_plan)
-    elif foco == "causas":
-        opciones = rec["causa"].value_counts().index.tolist()
-        sel_plan = p1.multiselect("Tipos de falla incluidos en el plan", opciones, default=opciones[:1],
-                                  key=f"plan_causa_{alcance}")
-        en_plan = rec["causa"].isin(sel_plan)
-    else:
-        en_plan = pd.Series(True, index=rec.index)
-    s_f = float(en_plan.mean()) if len(rec) else 0.0
-    s_h = float(rec.loc[en_plan, "duracion_h"].sum() / max(rec["duracion_h"].sum(), 1e-9))
-    p1.caption(f"Lo elegido explica el **{pct(s_f)}** de las fallas y el **{pct(s_h)}** de las horas de parada "
-               "de los últimos 24 meses.")
-    red_f = p2.slider("Reducción de fallas en lo elegido", 0, 100, 30, 5, format="%d %%", key="plan_red",
-                      help="Ej.: 30 % significa que el plan evitaría 3 de cada 10 fallas de lo elegido.")
-    red_t = p2.slider("Reducción del tiempo de reparación en lo elegido", 0, 80, 0, 5, format="%d %%", key="plan_mttr",
-                      help="Ej.: 20 % significa que cada reparación de lo elegido duraría un 20 % menos.")
-    primer_mes_plan = 1 if an.mes_en_curso else 0       # lo ya registrado en el mes en curso no se puede evitar
-    ini_plan = p2.select_slider("El plan empieza a dar efecto en", options=list(range(primer_mes_plan, len(sim.meses))),
-                                value=min(1, len(sim.meses) - 1), key=f"plan_ini_{alcance}",
-                                format_func=lambda i: nv.mes(sim.meses[i]).capitalize())
-    costo = p2.number_input("Costo de una hora de parada (opcional)", min_value=0, value=0, step=100, key="plan_costo",
-                            help="En su moneda. Déjelo en 0 si no quiere calcular el ahorro.")
-
-    activo = np.arange(len(sim.meses)) >= ini_plan
-    rng_plan = np.random.default_rng(int(semilla) + 2027)
-    fallas_plan = sim.fallas - rng_plan.binomial(sim.fallas.astype(np.int64), s_f * red_f / 100) * activo
-    horas_plan = sim.horas * np.where(activo, (1 - s_h) + s_h * (1 - red_f / 100) * (1 - red_t / 100), 1.0)
-    tot_fp, tot_hp = fallas_plan.sum(1), horas_plan.sum(1)
-    horas_periodo = float(np.sum(pd.DatetimeIndex(sim.meses).days_in_month) * 24)
-    evit_f, evit_h = tot_f.mean() - tot_fp.mean(), tot_h.mean() - tot_hp.mean()
-    d0, d1 = 1 - tot_h.mean() / horas_periodo, 1 - tot_hp.mean() / horas_periodo
-
-    with st.container(key="kpis_plan"):
-        q = st.columns(5 if costo else 4)
-    q[0].metric("Fallas evitadas", num(evit_f), f"{num(tot_f.mean())} → {num(tot_fp.mean())}", **neutro)
-    q[1].metric("Horas de línea recuperadas", f"{num(evit_h)} h", f"equivale a {num(evit_h / 24, 1)} días de 24 h", **neutro)
-    q[2].metric("Disponibilidad por fallas", pct(d1, 1), f"{(d1 - d0) * 100:+.1f} puntos".replace(".", ","), **neutro)
-    q[3].metric("Prob. de exceder el presupuesto de horas", pct((tot_hp > presupuesto).mean()),
-                f"sin plan: {pct((tot_h > presupuesto).mean())}", **neutro,
-                help=f"Presupuesto de {num(presupuesto)} h definido en la pestaña «¿Cumpliré la meta?».")
-    if costo:
-        q[4].metric("Ahorro esperado", num(evit_h * costo), "horas recuperadas × costo por hora", **neutro)
-
-    if (foco != "todo" and not sel_plan) or red_f + red_t == 0:
-        conclusion("info", "Elija qué incluir en el plan y mueva los controles de reducción para ver su efecto.")
-    else:
-        texto_plan = (f"Si el plan logra lo supuesto, en {horizonte} meses se evitarían unas **{num(evit_f)} fallas** y se "
-                      f"recuperarían **{num(evit_h)} horas** de línea (equivale a {num(evit_h / 24, 1)} días de 24 h). "
-                      f"La disponibilidad por fallas pasaría de **{pct(d0, 1)}** a **{pct(d1, 1)}**.")
-        if costo:
-            texto_plan += f" Con {num(costo)} por hora de parada, el ahorro esperado es de **{num(evit_h * costo)}**."
-        if foco != "todo" and s_h < .05:
-            texto_plan += (f" Lo elegido representa solo el {pct(s_h)} de las horas de parada recientes, así que "
-                           "incluso eliminándolo por completo el efecto en el total de la línea sería pequeño.")
-        conclusion("success" if evit_h > 0 else "info", texto_plan)
-
-    ver = st.segmented_control("Ver el efecto en", ["horas", "fallas"], default="horas", key="plan_ver",
-                               format_func={"horas": "Horas de parada", "fallas": "Número de fallas"}.get) or "horas"
-    base_m, plan_m = (sim.horas, horas_plan) if ver == "horas" else (sim.fallas, fallas_plan)
-    fig = go.Figure()
-    for m_, nom_t, color_t in [(base_m, "Sin plan", GRIS), (plan_m, "Con el plan", VERDE)]:
-        lo_, hi_ = np.percentile(m_, [LO, HI], axis=0)
-        fig.add_scatter(x=sim.meses, y=hi_, mode="lines", line=dict(width=0), showlegend=False, hoverinfo="skip")
-        fig.add_scatter(x=sim.meses, y=lo_, mode="lines", fill="tonexty", fillcolor=rgba(color_t, .16), line=dict(width=0),
-                        name=f"{nom_t}: rango {confianza} %", hoverinfo="skip")
-        fig.add_scatter(x=sim.meses, y=m_.mean(0), name=f"{nom_t} (promedio)", mode="lines+markers",
-                        line=dict(color=color_t, width=3), marker=dict(size=6),
-                        hovertemplate=f"{nom_t}: %{{y:,.1f}}<extra></extra>")
-    if ini_plan > 0:
-        fig.add_vline(x=sim.meses[ini_plan], line=dict(color=NAVY, dash="dot", width=1.5))
-        fig.add_annotation(x=sim.meses[ini_plan], y=1, yref="paper", xanchor="left", yanchor="top", xshift=6,
-                           showarrow=False, text="Inicio del plan", font=dict(size=11, color=NAVY))
-    paso_t = max(1, len(sim.meses) // 12)
-    fig.update_layout(hovermode="x unified", yaxis_title="Horas de parada por mes" if ver == "horas" else "Fallas por mes",
-                      xaxis=dict(tickvals=list(sim.meses)[::paso_t], ticktext=[etiqueta_mes(m) for m in sim.meses][::paso_t]))
-    st.plotly_chart(estilo(fig, 400, "Pronóstico mes a mes: sin plan frente a con el plan"), width="stretch",
-                    theme=None, config=CONFIG_GRAF)
-    como_leer(
-        "- **Cómo se calcula**: en cada uno de los escenarios simulados se retira, al azar, la fracción de fallas que el "
-        "plan evitaría (participación de lo elegido × reducción) y se descuentan las horas en proporción, incluida la "
-        "reducción del tiempo de reparación. Así el plan conserva la incertidumbre del pronóstico.\n"
-        "- **Participación**: el peso de lo elegido se mide con los últimos 24 meses, para reflejar la situación actual.\n"
-        "- **Supuesto clave**: las reducciones las define usted; la herramienta no estima cuánto logrará un plan, "
-        "solo calcula el efecto de los valores que usted ingrese.")
-
-# 6. ¿Cómo se comparan las líneas?
-with tabs[5]:
-    filas, medianas = [], {}
-    for p in procesos:
-        dp = datos[(datos["Proceso"] == p) & (datos["inicio"] >= pd.Timestamp(desde))]
-        try:
-            ap = analizar(dp, CORTE, cfg)
-        except ValueError:
-            continue
-        f, h = ap.sim.fallas.sum(1), ap.sim.horas.sum(1)
-        medianas[p] = np.percentile(ap.sim.fallas, 50, axis=0)
-        filas.append({
-            "Proceso": p, "Nombre": mf.NOMBRES_PROCESO.get(p, p),
-            "Fallas media": f.mean(), "Fallas bajo": np.percentile(f, LO), "Fallas alto": np.percentile(f, HI),
-            "Horas media": h.mean(), "Horas bajo": np.percentile(h, LO), "Horas alto": np.percentile(h, HI),
-            "Últimos 12 m": ap.ultimos_12[0], "Falla cada (días)": ap.mtbf_h / 24, "Reparación media (h)": ap.mttr_h,
-            "Disponibilidad": ap.disponibilidad, "β Weibull": ap.weibull.params[0] if ap.weibull else np.nan,
-        })
-    comp = pd.DataFrame(filas)
-    conclusion("info", nv.lectura_comparativo(comp))
-    st.caption("Todas las líneas con la misma configuración e historial, sin filtros de tipo de falla ni equipo.")
-
-    c1, c2 = st.columns(2)
-    procs = comp["Proceso"].tolist()
-    st.session_state["_matriz_proc"] = procs
-    rep_h = comp["Reparación media (h)"]
-    fig = go.Figure(go.Scatter(
-        x=comp["Fallas media"], y=comp["Horas media"], mode="markers+text", text=procs, textposition="top center",
-        marker=dict(size=rep_h, sizemode="area", sizeref=2 * rep_h.max() / 38 ** 2, sizemin=8,
-                    color=[SECUENCIA[i % len(SECUENCIA)] for i in range(len(procs))],
-                    line=dict(color=[NAVY if pr == proceso else "white" for pr in procs],
-                              width=[3 if pr == proceso else 1 for pr in procs])),
-        customdata=np.stack([comp["Disponibilidad"], comp["Falla cada (días)"], rep_h], axis=-1),
-        hovertemplate="<b>%{text}</b><br>Fallas esperadas: %{x:,.0f}<br>Horas de parada: %{y:,.0f}"
-                      "<br>Disponibilidad: %{customdata[0]:.2%}<br>Falla cada %{customdata[1]:.1f} días"
-                      "<br>Reparación media: %{customdata[2]:.2f} h<extra></extra>"))
-    fig.add_vline(x=comp["Fallas media"].mean(), line=dict(color=GRIS, dash="dot"))
-    fig.add_hline(y=comp["Horas media"].mean(), line=dict(color=GRIS, dash="dot"))
-    fig.add_annotation(x=1, y=1, xref="paper", yref="paper", text="Más fallas y más horas", showarrow=False,
-                       font=dict(color=ROJO, size=12), xanchor="right", yanchor="top")
-    rx = comp["Fallas media"].max() - comp["Fallas media"].min()
-    ry = comp["Horas media"].max() - comp["Horas media"].min()
-    fig.update_layout(showlegend=False, xaxis_title="Fallas esperadas (frecuencia)",
-                      yaxis_title="Horas de parada esperadas (impacto)",
-                      xaxis_range=[comp["Fallas media"].min() - .12 * rx, comp["Fallas media"].max() + .12 * rx],
-                      yaxis_range=[comp["Horas media"].min() - .15 * ry, comp["Horas media"].max() + .2 * ry])
-    c1.plotly_chart(estilo(fig, 430, "Matriz de riesgo: frecuencia contra impacto"), width="stretch", theme=None,
-                    config=CONFIG_GRAF, key="matriz", on_select=_desde_matriz, selection_mode="points")
-    c1.caption("Cada burbuja es una línea; su tamaño es lo que tarda cada reparación. Las líneas punteadas marcan el "
-               "promedio: arriba a la derecha están las líneas que fallan más y pierden más horas. "
-               "**Haga clic en una burbuja para abrir el pronóstico de esa línea** (la línea abierta tiene borde oscuro).")
-
-    fig = go.Figure()
-    fig.add_bar(x=comp["Proceso"], y=comp["Fallas media"], name="Fallas esperadas", marker_color=rgba(AZUL, .75),
-                error_y=dict(type="data", symmetric=False, array=comp["Fallas alto"] - comp["Fallas media"],
-                             arrayminus=comp["Fallas media"] - comp["Fallas bajo"], color=GRIS))
-    fig.add_scatter(x=comp["Proceso"], y=comp["Últimos 12 m"], name="Fallas reales últimos 12 m", mode="markers",
-                    marker=dict(symbol="diamond", size=12, color=AMBAR))
-    fig.update_layout(yaxis_title="Fallas")
-    c2.plotly_chart(estilo(fig, 430, f"Fallas esperadas en {horizonte} meses frente al último año"), width="stretch", theme=None, config=CONFIG_GRAF)
-    c2.caption("La barra es el pronóstico y la línea vertical su rango probable; el rombo ámbar es lo ocurrido "
-               "en los últimos 12 meses (comparable con horizonte de 12 meses).")
-
-    tabla_comp = comp.drop(columns=["Fallas bajo", "Fallas alto", "Horas bajo", "Horas alto"])
-    st.dataframe(tabla_comp, hide_index=True, width="stretch", column_config={
-        "Fallas media": st.column_config.NumberColumn("Fallas esperadas", format="%.0f"),
-        "Horas media": st.column_config.NumberColumn("Horas de parada esperadas", format="%.0f"),
-        "Falla cada (días)": st.column_config.NumberColumn(format="%.2f"),
-        "Reparación media (h)": st.column_config.NumberColumn(format="%.2f"),
-        "β Weibull": st.column_config.NumberColumn(format="%.2f", help="< 1 riesgo que baja con el tiempo · ≈ 1 riesgo constante · > 1 riesgo que sube con el tiempo"),
-        "Disponibilidad": st.column_config.NumberColumn("Disponibilidad por fallas", format="percent"),
-    })
-
-# 7. ¿Es confiable el pronóstico?
-with tabs[6]:
-    st.markdown("Para saber si puede confiar en el pronóstico, se repitió el ejercicio **como si estuviéramos hace un año**: "
-                "el modelo solo vio los datos anteriores y se comparó su pronóstico con lo que realmente pasó.")
-    bt = None
-    try:
-        bt = validar(unidad, CORTE, cfg)
-    except ValueError as e:
-        st.warning(str(e))
-    else:
-        tono_v, texto_v = nv.lectura_validacion(bt)
-        conclusion(tono_v, texto_v)
-        dentro = ((bt["real"] >= bt["p10"]) & (bt["real"] <= bt["p90"])).mean()
-        v1, v2, v3 = st.columns(3)
-        v1.metric("Fallas reales (12 meses)", num(bt["real"].sum()), border=True)
-        v2.metric("Fallas que habría pronosticado", num(bt["media"].sum()),
-                  f"Error {pct(bt['media'].sum() / bt['real'].sum() - 1, 1)}", **neutro)
-        v3.metric("Meses dentro del rango", f"{num(dentro * len(bt))} de {len(bt)}", "Lo ideal: 8 de 12", **neutro)
-        fig = go.Figure()
-        fig.add_scatter(x=bt.index, y=bt["p90"], mode="lines", line=dict(width=0), showlegend=False,
-                        hovertemplate="Escenario alto: %{y:.0f}<extra></extra>")
-        fig.add_scatter(x=bt.index, y=bt["p10"], mode="lines", fill="tonexty", fillcolor=rgba(AZUL, .18),
-                        line=dict(width=0), name="Rango pronosticado (80 %)",
-                        hovertemplate="Escenario bajo: %{y:.0f}<extra></extra>")
-        fig.add_scatter(x=bt.index, y=bt["p50"], name="Pronóstico", mode="lines", line=dict(color=AZUL, width=3),
-                        hovertemplate="Pronóstico: %{y:.0f}<extra></extra>")
-        fig.add_scatter(x=bt.index, y=bt["real"], name="Lo que realmente pasó", mode="lines+markers",
-                        line=dict(color=AMBAR, width=2), marker=dict(size=10, symbol="diamond"),
-                        hovertemplate="Real: %{y:.0f}<extra></extra>")
-        fig.update_layout(hovermode="x unified", yaxis_title="Fallas por mes")
-        st.plotly_chart(estilo(fig, 400, "Pronóstico hecho «hace un año» frente a la realidad"), width="stretch", theme=None, config=CONFIG_GRAF)
-        como_leer("Si los rombos ámbar (realidad) caen casi siempre dentro de la franja azul, el modelo describe bien "
-                  "la variabilidad. Que algunos meses queden fuera es normal (se espera 2 de cada 10). Lo importante "
-                  "para planear es que el total anual pronosticado se parezca al real.")
-
-# 8. Análisis técnico de confiabilidad
-with tabs[7]:
-    if not an.ajustes:
-        st.warning("No hay suficientes fallas para este análisis.")
-    else:
-        conclusion("info", nv.lectura_confiabilidad(an.ajustes[0].dist, an.ajustes[0].nombre,
-                                                    an.ajuste.nombre if an.ajuste and metodo == "renovacion" else None))
-        if an.weibull:
-            st.markdown(nv.patron_falla(an.weibull.params[0]))
-        x = np.sort(an.tbf)
-        t = np.linspace(0, np.percentile(x, 99), 300)[1:]
+# 3. Causas
+if t_causas.open:
+    with t_causas:
+        conclusion("info", nv.lectura_causas(unidad))
+        metrica = st.segmented_control("Medir por", ["fallas", "horas"], key=inicial("medir", "fallas"), label_visibility="collapsed",
+                                       format_func={"fallas": "Número de fallas", "horas": "Horas de parada"}.get) or "fallas"
+        suf = " h" if metrica == "horas" else ""
+        medir = lambda d, por: (d.groupby(por)["duracion_h"].sum() if metrica == "horas" else d.groupby(por).size())
+        ed = (CORTE - unidad["inicio"]).dt.days
+        ahora, antes = medir(unidad[ed < 365], "causa"), medir(unidad[(ed >= 365) & (ed < 730)], "causa")
+        cmp_c = pd.DataFrame({"antes": antes, "ahora": ahora}).fillna(0).sort_values("ahora")
+        cmp_c = cmp_c[cmp_c.sum(axis=1) > 0].tail(8)
         c1, c2 = st.columns(2)
-        fig = go.Figure(go.Scatter(x=x, y=1 - np.arange(1, len(x) + 1) / len(x), name="Datos reales",
-                                   line=dict(color=GRIS, width=3, shape="hv")))
-        for a in an.ajustes:
-            fig.add_scatter(x=t, y=a.dist.sf(t), name=a.nombre, line=dict(color=COLOR_DIST[a.nombre], width=2))
-        fig.update_layout(xaxis=dict(title="Días desde la última falla", range=[0, t[-1]]),
-                          yaxis=dict(title="Probabilidad de seguir sin fallar", tickformat=".0%"), hovermode="x unified")
-        c1.plotly_chart(estilo(fig, 380, "¿Qué probabilidad hay de seguir operando sin fallar?"), width="stretch", theme=None, config=CONFIG_GRAF)
-        c1.caption("Curva de confiabilidad R(t). Ejemplo: si en el día 2 marca 40 %, hay 40 % de probabilidad de "
-                   "pasar 2 días seguidos sin ninguna falla. Las curvas de colores son modelos; la gris, los datos.")
-
+        eje_c = [str(c).capitalize() for c in cmp_c.index]
         fig = go.Figure()
-        for a in an.ajustes:
-            with np.errstate(all="ignore"):
-                h = a.dist.pdf(t) / a.dist.sf(t)
-            fig.add_scatter(x=t, y=h, name=a.nombre, line=dict(color=COLOR_DIST[a.nombre], width=2))
-        fig.update_layout(xaxis_title="Días desde la última falla", hovermode="x unified",
-                          yaxis=dict(title="Fallas por día", type="log",
-                                     tickvals=[0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20],
-                                     ticktext=["0,01", "0,02", "0,05", "0,1", "0,2", "0,5", "1", "2", "5", "10", "20"]))
-        c2.plotly_chart(estilo(fig, 380, "¿El riesgo sube o baja con el tiempo?"), width="stretch", theme=None, config=CONFIG_GRAF)
-        c2.caption("Tasa de falla h(t). Si la curva baja, el riesgo es mayor justo después de una falla; si es plana, "
-                   "el riesgo no cambia con el tiempo; si sube, el riesgo aumenta con el tiempo desde la última falla.")
+        for col, nom_c, color_c in [("antes", "12 meses previos", "#b4c4d6"), ("ahora", "Últimos 12 meses", AZUL)]:
+            fig.add_bar(y=eje_c, x=cmp_c[col], name=nom_c, orientation="h", marker_color=color_c, marker_cornerradius=3,
+                        text=[f"{num(v)}{suf}" for v in cmp_c[col]], textposition="outside", cliponaxis=False,
+                        hovertemplate=f"%{{y}} · {nom_c}: %{{x:,.0f}}{suf}<extra></extra>")
+        fig.update_layout(barmode="group", bargap=.3, bargroupgap=.08, legend_traceorder="reversed")
+        fig = estilo(fig, 400, "Tipo de falla: último año frente al anterior")
+        fig.update_xaxes(visible=False, range=[0, max(cmp_c.to_numpy().max(), 1) * 1.15])
+        fig.update_yaxes(showgrid=False, showline=False)
+        grafico(fig, c1)
 
-        seccion("Comparación de modelos matemáticos")
-        mejor = an.ajustes[0].aic
-        st.dataframe(pd.DataFrame([{
-            "Modelo": a.nombre, "Parámetros": a.parametros(), "Tiempo medio entre fallas (días)": a.media,
-            "AIC": a.aic, "Diferencia con el mejor": a.aic - mejor, "Distancia KS": a.ks,
-            "Veredicto": "Mejor ajuste" if a.aic == mejor else ("Equivalente" if a.aic - mejor < 2 else
-                                                               ("Aceptable" if a.aic - mejor < 10 else "Descartado")),
-        } for a in an.ajustes]), hide_index=True, width="stretch", column_config={
-            "Tiempo medio entre fallas (días)": st.column_config.NumberColumn(format="%.2f"),
-            "AIC": st.column_config.NumberColumn(format="%.0f", help="Criterio de Akaike: menor es mejor."),
-            "Diferencia con el mejor": st.column_config.NumberColumn(format="%.1f"),
-            "Distancia KS": st.column_config.NumberColumn(format="%.3f", help="Máxima diferencia entre datos y modelo: menor es mejor."),
+        est = unidad.assign(anio=unidad["inicio"].dt.year, mes=unidad["inicio"].dt.month)
+        piv = (est.pivot_table(index="anio", columns="mes", values="duracion_h", aggfunc="sum") if metrica == "horas" else
+               est.pivot_table(index="anio", columns="mes", values="inicio", aggfunc="size"))
+        piv = piv.reindex(index=range(est["anio"].min(), est["anio"].max() + 1), columns=range(1, 13)).fillna(0)
+        dentro_obs = np.array([[pd.Timestamp(a, m, 1) + pd.offsets.MonthEnd(0) >= inicio_obs and pd.Timestamp(a, m, 1) <= CORTE
+                                for m in piv.columns] for a in piv.index])
+        fig = px.imshow(np.where(dentro_obs, piv.to_numpy(dtype=float), np.nan), x=MES_CORTO, y=[str(a) for a in piv.index],
+                        text_auto=".0f", aspect="auto", color_continuous_scale=[[0, "#e4ecf5"], [0.5, "#6fa8dc"], [1, "#0b4f94"]])
+        fig.update_traces(hovertemplate="%{x} %{y}: %{z:,.0f}" + suf + "<extra></extra>", xgap=2, ygap=2)
+        fig.update_layout(coloraxis_showscale=False)
+        grafico(estilo(fig, 400, f"{'Horas de parada' if suf else 'Fallas'} por mes y año"), c2)
+
+        grupos = medir(unidad, "causa").sort_values(ascending=False).index.tolist()
+        seccion("Detalle de un tipo de falla", "Síntomas y causas raíz registradas en SAP, en todo el historial elegido")
+        grupo_sel = st.selectbox("Tipo de falla", grupos, key="grupo_det", format_func=lambda c: str(c).capitalize())
+        sub = unidad[unidad["causa"] == grupo_sel]
+        d1, d2 = st.columns(2)
+        for lugar, campo, tit in [(d1, "sintoma", "Síntomas"), (d2, "detalle_causa", "Causas raíz")]:
+            v = medir(sub, campo).sort_values().tail(8)
+            fig = go.Figure(go.Bar(y=[str(i).capitalize()[:34 if MOVIL else 46] for i in v.index], x=v, orientation="h",
+                                   marker_color=TEAL, marker_cornerradius=3, text=[f"{num(x)}{suf}" for x in v],
+                                   textposition="outside", cliponaxis=False, hovertemplate=f"%{{y}}: %{{x:,.0f}}{suf}<extra></extra>"))
+            fig.update_layout(bargap=.34, showlegend=False)
+            fig = estilo(fig, 330, tit)
+            fig.update_xaxes(visible=False, range=[0, max(v.max(), 1) * 1.15])
+            fig.update_yaxes(showgrid=False, showline=False)
+            grafico(fig, lugar)
+
+# 4. Metas y plan
+if t_metas.open:
+    with t_metas:
+        seccion("Metas", "Escriba sus metas para ver qué tan probable es cumplirlas")
+        e1, e2, e3 = st.columns(3)
+        e1.number_input("Máximo de fallas por mes", 0, 500, step=1, key=K_MES)
+        e2.number_input(f"Presupuesto de horas de parada ({horizonte} meses)", 0, 100000, step=10, key=K_HORAS)
+        e3.number_input(f"Máximo de fallas en total ({horizonte} meses)", 0, 100000, step=5, key=K_TOTAL)
+        tono_meta, texto_meta = nv.lectura_escenarios(sim.fallas, meta_mes, tot_h, presupuesto, tot_f, meta_total, horizonte)
+        conclusion(tono_meta, texto_meta)
+
+        c3, c4 = st.columns(2)
+        prob_mes = (sim.fallas > meta_mes).mean(0)
+        fig = go.Figure(go.Bar(x=sim.meses, y=prob_mes, marker_color=AZUL, marker_cornerradius=3,
+                               text=[pct(p) for p in prob_mes] if len(prob_mes) <= 14 else None, textposition="outside",
+                               hovertemplate="%{x|%m/%Y}: %{y:.1%}<extra></extra>"))
+        fig.update_layout(bargap=.3, yaxis=dict(tickformat=".0%", range=[0, max(.62, prob_mes.max() * 1.18)]),
+                          xaxis=eje_meses(sim.meses))
+        fig = estilo(fig, 360, f"Probabilidad de pasar de {meta_mes} fallas en cada mes")
+        fig.update_xaxes(showgrid=False)
+        grafico(fig, c3)
+
+        xs = np.sort(tot_h)
+        prob_x = 1 - np.arange(len(xs)) / len(xs)
+        pu = (tot_h > presupuesto).mean()
+        fig = go.Figure(go.Scatter(x=xs[::10], y=prob_x[::10], line=dict(color=AZUL, width=2.5), fill="tozeroy", fillcolor=rgba(AZUL, .10),
+                                   hovertemplate="Llegar a %{x:,.0f} h o más: %{y:.1%}<extra></extra>"))
+        fig.add_scatter(x=[presupuesto], y=[pu], mode="markers", marker=dict(size=12, color=NAVY, line=dict(color=FONDO, width=2)),
+                        hoverinfo="skip")
+        fig.add_annotation(x=presupuesto, y=pu, text=f"<b>{pct(pu)}</b> de superar {num(presupuesto)} h", showarrow=False,
+                           xanchor="left", yanchor="bottom", xshift=9, font=dict(color=NAVY, size=12.5))
+        fig.update_layout(xaxis_title=f"Horas de parada en {horizonte} meses", yaxis=dict(tickformat=".0%", rangemode="tozero"),
+                          showlegend=False)
+        grafico(estilo(fig, 360, "Probabilidad de llegar a cada nivel de horas"), c4)
+        with st.expander("Ver la distribución de los totales", icon=":material/bar_chart:"):
+            c5, c6 = st.columns(2)
+            grafico(histograma(tot_f, f"Fallas en {horizonte} meses", "Fallas totales", AZUL), c5)
+            grafico(histograma(tot_h, f"Horas de parada en {horizonte} meses", "Horas totales", TEAL), c6)
+
+        seccion("Simular un plan", "Elija qué va a atacar, cuánto espera reducir y desde cuándo; el efecto se calcula sobre los mismos escenarios")
+        p1, p2 = st.columns([1.15, 1], gap="large")
+        foco = p1.segmented_control("Qué va a atacar", ["equipos", "causas", "todo"], key=inicial("plan_foco", "equipos"),
+                                    format_func={"equipos": "Equipos", "causas": "Tipos de falla",
+                                                 "todo": "Toda la selección"}.get) or "equipos"
+        rec = unidad[unidad["inicio"] >= CORTE - pd.DateOffset(months=24)]
+        rec = rec if len(rec) >= 10 else unidad
+        campo_plan = {"equipos": "equipo", "causas": "causa"}.get(foco)
+        if campo_plan:
+            opciones = rec.groupby(campo_plan)["duracion_h"].sum().sort_values(ascending=False).index.tolist()
+            sel_plan = p1.multiselect("Incluidos en el plan", opciones, help="Ordenados por horas perdidas en los últimos 24 meses.",
+                                      key=inicial(f"plan_{foco}_{alcance}", opciones[:3 if foco == "equipos" else 1]))
+            en_plan = rec[campo_plan].isin(sel_plan)
+        else:
+            sel_plan, en_plan = ["todo"], pd.Series(True, index=rec.index)
+        # Peso en fallas: últimos 12 meses (igual que el ritmo). Peso en horas: últimos 24, porque las paradas largas son escasas.
+        en_12 = rec["inicio"] > CORTE - pd.Timedelta(days=365)
+        s_f = float(en_plan[en_12].mean()) if en_12.any() else float(en_plan.mean())
+        s_h = float(rec.loc[en_plan, "duracion_h"].sum() / max(rec["duracion_h"].sum(), 1e-9))
+        p1.caption(f"Lo elegido reúne el **{pct(s_f)}** de las fallas de los últimos 12 meses y el **{pct(s_h)}** de las horas de "
+                   "parada de los últimos 24.")
+        red_f = p2.slider("Reducción de fallas en lo elegido", 0, 100, step=5, format="%d %%", key=inicial("plan_red", 30))
+        red_t = p2.slider("Reducción de la duración de cada parada", 0, 80, step=5, format="%d %%", key=inicial("plan_mttr", 0))
+        primer_mes_plan = 1 if an.mes_en_curso else 0       # lo ya registrado en el mes en curso no se puede evitar
+        ini_plan = p2.select_slider("Empieza a dar efecto en", options=list(range(primer_mes_plan, len(sim.meses))),
+                                    key=inicial(f"plan_ini_{alcance}", min(1, len(sim.meses) - 1)),
+                                    format_func=lambda i: nv.mes(sim.meses[i]).capitalize())
+        costo = p2.number_input("Costo de una hora de parada (opcional)", min_value=0, step=100, key=inicial("plan_costo", 0),
+                                help="En su moneda. Déjelo en 0 si no quiere calcular el ahorro.")
+
+        activo = np.arange(len(sim.meses)) >= ini_plan
+        rng_plan = np.random.default_rng(int(semilla) + 2027)
+        fallas_plan = sim.fallas - rng_plan.binomial(sim.fallas.astype(np.int64), s_f * red_f / 100) * activo
+        horas_plan = sim.horas * np.where(activo, (1 - s_h) + s_h * (1 - red_f / 100) * (1 - red_t / 100), 1.0)
+        tot_fp, tot_hp = fallas_plan.sum(1), horas_plan.sum(1)
+        horas_periodo = float(np.sum(pd.DatetimeIndex(sim.meses).days_in_month) * 24 * n_lineas)
+        evit_f, evit_h = tot_f.mean() - tot_fp.mean(), tot_h.mean() - tot_hp.mean()
+        d0, d1 = 1 - tot_h.mean() / horas_periodo, 1 - tot_hp.mean() / horas_periodo
+        with st.container(key="kpis_plan"):
+            q = st.columns(5 if costo else 4)
+        q[0].metric("Fallas evitadas", num(evit_f), f"{num(tot_f.mean())} → {num(tot_fp.mean())}", **neutro)
+        q[1].metric("Horas recuperadas", f"{num(evit_h)} h", f"{num(tot_h.mean())} → {num(tot_hp.mean())} h", **neutro)
+        q[2].metric("Disponibilidad por fallas", pct(d1, 2), f"sin plan: {pct(d0, 2)}", **neutro)
+        q[3].metric("Superar el presupuesto de horas", pct((tot_hp > presupuesto).mean()), f"sin plan: {pct(pu)}", **neutro)
+        if costo:
+            q[4].metric("Ahorro esperado", num(evit_h * costo), "horas recuperadas × costo", **neutro)
+        if not sel_plan or red_f + red_t == 0:
+            conclusion("info", "Elija qué incluir en el plan y mueva los controles de reducción para ver su efecto.")
+        else:
+            texto_plan = (f"Si se logra la reducción supuesta, en {horizonte} meses habría unas **{num(evit_f)} fallas** y "
+                          f"**{num(evit_h)} horas de parada** menos, y la probabilidad de superar {num(presupuesto)} horas pasaría de "
+                          f"**{pct(pu)}** a **{pct((tot_hp > presupuesto).mean())}**.")
+            if costo:
+                texto_plan += f" Con {num(costo)} por hora de parada, el ahorro esperado es **{num(evit_h * costo)}**."
+            conclusion("info", texto_plan + " Las reducciones las define usted: la herramienta no estima cuánto logrará un plan.")
+        fig = go.Figure()
+        for m_, nom_t, color_t in [(sim.horas, "Sin plan", GRIS), (horas_plan, "Con el plan", TEAL)]:
+            ac = np.cumsum(m_, axis=1)
+            lo_, hi_ = np.percentile(ac, [LO, HI], axis=0)
+            fig.add_scatter(x=sim.meses, y=hi_, mode="lines", line=dict(width=0), showlegend=False, hoverinfo="skip")
+            fig.add_scatter(x=sim.meses, y=lo_, mode="lines", fill="tonexty", fillcolor=rgba(color_t, .14), line=dict(width=0),
+                            showlegend=False, hoverinfo="skip")
+            fig.add_scatter(x=sim.meses, y=ac.mean(0), name=f"{nom_t} (promedio y rango de {confianza} %)", mode="lines",
+                            line=dict(color=color_t, width=3), hovertemplate=f"{nom_t}: %{{y:,.0f}} h<extra></extra>")
+        fig.add_hline(y=presupuesto, line=dict(color=NAVY, dash="dot", width=1.5))
+        fig.add_annotation(x=0, xref="paper", y=presupuesto, text=f"Presupuesto: {num(presupuesto)} h", showarrow=False,
+                           xanchor="left", yanchor="bottom", xshift=6, font=dict(color=NAVY, size=11.5))
+        fig.update_layout(hovermode="x unified", xaxis=eje_meses(sim.meses), yaxis=dict(rangemode="tozero", ticksuffix=" h"))
+        grafico(estilo(fig, 380, "Horas de parada acumuladas en el período"))
+
+# 5. Líneas
+if t_lineas.open:
+    with t_lineas:
+        comp = comparar(base_lineas, CORTE, cfg, INICIOS, LO, HI)
+        conclusion("info", nv.lectura_comparativo(comp))
+        n_col = 2 if MOVIL else 3
+        n_fil = int(np.ceil(len(comp) / n_col))
+        fig = make_subplots(rows=n_fil, cols=n_col, subplot_titles=comp["Proceso"].tolist(), shared_yaxes=True,
+                            vertical_spacing=.14, horizontal_spacing=.04)
+        for i, p in enumerate(comp["Proceso"]):
+            m12 = mf.movil_12m(mf.serie_mensual(base_lineas[base_lineas["Proceso"] == p], CORTE))
+            m12 = m12[m12.index >= INICIOS[p] + pd.DateOffset(months=11)]
+            r_, c_ = i // n_col + 1, i % n_col + 1
+            fig.add_scatter(x=m12.index, y=m12["fallas"], mode="lines", line=dict(color=AZUL, width=2.5), showlegend=False,
+                            hovertemplate=f"{p}, 12 meses hasta %{{x|%m/%Y}}: %{{y:.0f}} fallas<extra></extra>", row=r_, col=c_)
+            if len(m12):
+                fig.add_scatter(x=[m12.index[-1]], y=[m12["fallas"].iloc[-1]], mode="markers+text", showlegend=False, cliponaxis=False,
+                                marker=dict(size=8, color=AZUL, line=dict(color=FONDO, width=2)), hoverinfo="skip",
+                                text=[f"<b>{num(m12['fallas'].iloc[-1])}</b>"], textposition="top center",
+                                textfont=dict(color=NAVY, size=12), row=r_, col=c_)
+        fig.update_annotations(font=dict(size=13, color=NAVY), yshift=2)
+        fig = estilo(fig, 230 * n_fil + 60, "Fallas acumuladas en 12 meses, línea por línea")
+        fig.update_layout(margin_t=100 if MOVIL else 84)
+        fig.update_yaxes(rangemode="tozero"); fig.update_xaxes(
+            showgrid=False, tickformat="%Y", tickvals=pd.date_range(base_lineas["inicio"].min(), CORTE, freq="2YS" if MOVIL else "YS"),
+                                                               range=[base_lineas["inicio"].min(), CORTE + pd.Timedelta(days=330 if MOVIL else 90)])
+        fig.update_layout(hovermode="closest")
+        grafico(fig)
+        st.caption("Todas comparten la misma escala. TUB04 empieza después porque sus avisos comienzan en 2023."
+                   if "TUB04" in INICIOS and INICIOS["TUB04"].year == 2023 else "Todas comparten la misma escala.")
+
+        c1, c2 = st.columns(2)
+        co = comp.sort_values("Fallas media")
+        fig = go.Figure()
+        fig.add_bar(y=co["Proceso"], x=co["Fallas alto"] - co["Fallas bajo"], base=co["Fallas bajo"], orientation="h", width=.34,
+                    marker_color=rgba(AZUL, .28), name=f"Rango de {confianza} %", customdata=co["Fallas alto"],
+                    hovertemplate="%{y}: de %{base:.0f} a %{customdata:.0f} fallas<extra></extra>")
+        fig.add_scatter(y=co["Proceso"], x=co["Fallas media"], mode="markers+text", name="Pronóstico",
+                        marker=dict(size=13, color=AZUL, line=dict(color=FONDO, width=2)), text=[f"<b>{num(v)}</b>" for v in co["Fallas media"]],
+                        textposition="top center", textfont=dict(color=NAVY, size=11.5), hovertemplate="%{y}: %{x:.0f} fallas esperadas<extra></extra>")
+        if horizonte == 12:
+            fig.add_scatter(y=co["Proceso"], x=co["Últimos 12 m"], mode="markers", name="Últimos 12 meses",
+                            marker=dict(symbol="line-ns", size=15, line=dict(color=NAVY, width=2.5)),
+                            hovertemplate="%{y}: %{x:.0f} fallas en los últimos 12 meses<extra></extra>")
+        fig.update_xaxes(rangemode="tozero")
+        grafico(estilo(fig, 430, f"Fallas esperadas en {horizonte} meses"), c1)
+
+        procs = comp["Proceso"].tolist()
+        st.session_state["_matriz_proc"] = procs
+        rep_h = comp["Reparación media (h)"]
+        fig = go.Figure(go.Scatter(
+            x=comp["Fallas media"], y=comp["Horas media"], mode="markers+text", text=procs, textposition="top center",
+            textfont=dict(color=NAVY, size=12),
+            marker=dict(size=rep_h, sizemode="area", sizeref=2 * rep_h.max() / 40 ** 2, sizemin=9,
+                        color=[AZUL if pr == proceso else rgba(AZUL, .38) for pr in procs], line=dict(color=FONDO, width=2)),
+            customdata=np.stack([comp["Disponibilidad"], comp["Falla cada (días)"], rep_h], axis=-1),
+            hovertemplate="<b>%{text}</b><br>Fallas esperadas: %{x:,.0f}<br>Horas de parada: %{y:,.0f}"
+                          "<br>Disponibilidad por fallas: %{customdata[0]:.1%}<br>Una falla cada %{customdata[1]:.1f} días"
+                          "<br>Horas por falla: %{customdata[2]:.1f}<extra></extra>"))
+        fig.add_vline(x=comp["Fallas media"].mean(), line=dict(color=GRIS, dash="dot", width=1))
+        fig.add_hline(y=comp["Horas media"].mean(), line=dict(color=GRIS, dash="dot", width=1))
+        rx = max(comp["Fallas media"].max() - comp["Fallas media"].min(), 1)
+        ry = max(comp["Horas media"].max() - comp["Horas media"].min(), 1)
+        fig.update_layout(showlegend=False, xaxis_title="Fallas esperadas", yaxis_title="Horas de parada esperadas",
+                          xaxis_range=[comp["Fallas media"].min() - .15 * rx, comp["Fallas media"].max() + .15 * rx],
+                          yaxis_range=[comp["Horas media"].min() - .2 * ry, comp["Horas media"].max() + .25 * ry])
+        grafico(estilo(fig, 430, "Frecuencia y horas de parada"), c2, key="matriz", on_select=_desde_matriz, selection_mode="points")
+        c2.caption("Haga clic en una burbuja para abrir esa línea. El tamaño indica las horas de parada por falla; las líneas de "
+                   "puntos marcan el promedio.")
+        st.dataframe(comp.drop(columns=["Fallas bajo", "Fallas alto", "Horas bajo", "Horas alto"]).assign(
+            Disponibilidad=comp["Disponibilidad"] * 100).round(1), hide_index=True, width="stretch", column_config={
+            "Fallas media": st.column_config.NumberColumn("Fallas esperadas", format="%.0f"),
+            "Horas media": st.column_config.NumberColumn("Horas esperadas", format="%.0f"),
+            "Últimos 12 m": st.column_config.NumberColumn("Fallas últimos 12 m"),
+            "12 m previos": st.column_config.NumberColumn("Fallas 12 m previos", format="%.0f"),
+            "Horas 12 m": st.column_config.NumberColumn("Horas últimos 12 m", format="%.0f"),
+            "Falla cada (días)": st.column_config.NumberColumn(format="localized"),
+            "Reparación media (h)": st.column_config.NumberColumn("Horas por falla", format="localized"),
+            "Disponibilidad": st.column_config.NumberColumn("Disponibilidad por fallas (%)", format="localized"),
         })
-        if an.weibull:
-            beta, _, eta = an.weibull.params
-            n = len(x)
-            f = (np.arange(1, n + 1) - 0.3) / (n + 0.4)
-            lx, ly = np.log(x), np.log(-np.log(1 - f))
-            fig = go.Figure(go.Scattergl(x=lx, y=ly, mode="markers", name="Fallas reales",
-                                         marker=dict(color=rgba(AZUL, .45), size=5)))
-            xl = np.array([lx.min(), lx.max()])
-            fig.add_scatter(x=xl, y=beta * (xl - np.log(eta)), name=f"Weibull β={num(beta, 2)}, η={num(eta, 2)} d",
-                            line=dict(color=ROJO, width=2))
-            fig.update_layout(xaxis_title="ln(tiempo entre fallas)", yaxis_title="ln(−ln(1−F))")
-            st.plotly_chart(estilo(fig, 380, "Papel Weibull: si los puntos siguen la recta, el modelo Weibull es adecuado"),
-                            width="stretch", theme=None, config=CONFIG_GRAF)
+        st.caption("Todas las líneas con la misma configuración, sin filtros de tipo de falla ni de equipo.")
 
-# 9. Informe PDF
-with tabs[8]:
-    seccion("Informe ejecutivo en PDF", "Elija qué incluir; el informe usa la línea, filtros y ajustes seleccionados")
-    i1, i2 = st.columns([1.2, 1])
-    with i1:
-        elegidas = st.pills("Secciones del informe", options=list(ip.SECCIONES), format_func=ip.SECCIONES.get,
-                            selection_mode="multi", default=list(ip.SECCIONES), key="secciones_pdf")
-        st.caption("La portada con el resumen ejecutivo siempre se incluye.")
-    with i2:
-        autor = st.text_input("Elaborado por", placeholder="Nombre y cargo", key="autor_pdf")
-        notas = st.text_area("Notas o conclusiones del responsable (opcional)", height=96, key="notas_pdf",
-                             placeholder="Ej.: observaciones del área de mantenimiento sobre este período…")
-    firma = (proceso, tuple(causas), tuple(equipos), horizonte, str(desde), metodo, distribucion, n_sim, confianza,
-             meta_mes, presupuesto, meta_total, ventana, tuple(elegidas or []), autor, notas)
-    if st.button("Generar informe PDF", type="primary", icon=":material/picture_as_pdf:"):
-        with st.spinner("Armando el informe con gráficos y tablas…"):
-            contexto = dict(
-                an=an, sim=sim, lo=LO, hi=HI, confianza=confianza, horizonte=horizonte, n_sim=n_sim, corte=CORTE,
-                nombre=nombre, metodo=mf.METODOS[metodo], tono=tono, etiqueta=etiqueta, resumen=texto,
-                autor=autor, notas=notas, rq=rq, ventana=ventana, unidad=unidad, bt=bt, comp=comp,
-                metas=dict(meta_mes=meta_mes, presupuesto=presupuesto, meta_total=meta_total),
-                lectura_fallas=nv.lectura_trayectorias(sim.meses, sim.fallas, an.mensual, LO, HI, confianza, "fallas",
-                                                       n_sim, min(120, n_sim), an.mes_en_curso),
-                lectura_horas=nv.lectura_trayectorias(sim.meses, sim.horas, an.mensual.rename(columns={"horas": "h"}),
-                                                      LO, HI, confianza, "h", n_sim, 120, an.mes_en_curso, resumida=True),
-                lectura_equipos=nv.lectura_equipos(rq, ventana, n80), lectura_causas=nv.lectura_causas(unidad),
-                lectura_metas=(tono_meta, texto_meta),
-                lectura_validacion=nv.lectura_validacion(bt) if bt is not None else None,
-                lectura_comparativo=nv.lectura_comparativo(comp),
-            )
-            st.session_state["pdf"] = (firma, ip.generar(contexto, list(elegidas or [])))
-    guardado = st.session_state.get("pdf")
-    if guardado and guardado[0] == firma:
-        st.success(f"Informe listo ({num(len(guardado[1]) / 1024)} KB).", icon=":material/task_alt:")
-        st.download_button("Descargar informe PDF", guardado[1], type="primary", icon=":material/download:",
-                           file_name=f"informe_fallas_{proceso.replace(' ', '_')}_{CORTE:%Y%m%d}.pdf",
-                           mime="application/pdf")
-    elif guardado:
-        st.info("Cambió la selección o los ajustes: genere el informe de nuevo para actualizarlo.", icon=":material/refresh:")
+# 6. Validación
+if t_val.open:
+    with t_val:
+        st.markdown("El pronóstico se repite como si se hubiera hecho en fechas pasadas, viendo solo los datos que existían entonces, "
+                    "y se compara con lo que ocurrió después. También se compara con la alternativa más sencilla: suponer que "
+                    "se repite el año anterior.")
+        medida = st.segmented_control("Medida", ["fallas", "horas"], key=inicial("ver_val", "fallas"), label_visibility="collapsed",
+                                      format_func={"fallas": "Número de fallas", "horas": "Horas de parada"}.get) or "fallas"
+        try:
+            vc = validar(unidad, CORTE, cfg, inicio_obs)
+        except ValueError as e:
+            st.warning(str(e))
+        else:
+            rv = nv.resumen_validacion(vc, medida)
+            v1, v2, v3 = st.columns(3)
+            v1.metric("Total real dentro del rango de 80 %", f"{rv['dentro']} de {rv['n']}", "Lo esperado: 8 de cada 10", **neutro)
+            v2.metric("Error medio del pronóstico", pct(rv["error"]), f"repetir el año anterior: {pct(rv['error_igual'])}", **neutro)
+            v3.metric("Tendencia a pronosticar de más o de menos", f"{'+' if rv['sesgo'] > 0 else ''}{pct(rv['sesgo'])}",
+                      "0 % sería lo ideal", **neutro)
+            conclusion(*nv.lectura_validacion(vc, medida))
+            etiq = [etiqueta_mes(c) for c in vc["corte"]]
+            sv = " h" if medida == "horas" else ""
+            fig = go.Figure()
+            fig.add_bar(x=etiq, y=vc[f"{medida}_hi"] - vc[f"{medida}_lo"], base=vc[f"{medida}_lo"], width=.42, marker_color=rgba(AZUL, .24),
+                        name="Rango pronosticado (80 %)", customdata=vc[f"{medida}_hi"],
+                        hovertemplate=f"Rango: %{{base:,.0f}} a %{{customdata:,.0f}}{sv}<extra></extra>")
+            fig.add_scatter(x=etiq, y=vc[medida], mode="markers", name="Pronóstico (promedio)",
+                            marker=dict(symbol="line-ew", size=20, line=dict(color=AZUL, width=3)), hovertemplate=f"Pronóstico: %{{y:,.0f}}{sv}<extra></extra>")
+            fig.add_scatter(x=etiq, y=vc[f"{medida}_real"], mode="markers", name="Lo que ocurrió",
+                            marker=dict(size=12, color=NAVY, line=dict(color=FONDO, width=2)), hovertemplate=f"Real: %{{y:,.0f}}{sv}<extra></extra>")
+            fig.update_layout(hovermode="x unified", xaxis_title="Fecha en que se habría hecho el pronóstico", yaxis=dict(rangemode="tozero", ticksuffix=sv))
+            fig = estilo(fig, 420, f"{'Horas de parada' if sv else 'Fallas'} en los 12 meses siguientes")
+            fig.update_layout(legend_y=-.2); fig.update_xaxes(showgrid=False)
+            grafico(fig)
+            st.caption("Las fechas están separadas 3 meses, así que los períodos se traslapan: las pruebas vecinas no son "
+                       "independientes y el resultado es una referencia, no una garantía.")
+            try:
+                bt = validar_mensual(unidad, CORTE, cfg, inicio_obs)
+            except ValueError:
+                bt = None
+            if bt is not None:
+                fig = go.Figure()
+                fig.add_scatter(x=bt.index, y=bt["p90"], mode="lines", line=dict(width=0), showlegend=False, hoverinfo="skip")
+                fig.add_scatter(x=bt.index, y=bt["p10"], mode="lines", fill="tonexty", fillcolor=rgba(AZUL, .18), line=dict(width=0),
+                                name="Rango pronosticado (80 %)", hoverinfo="skip")
+                fig.add_scatter(x=bt.index, y=bt["media"], name="Pronóstico (promedio)", mode="lines", line=dict(color=AZUL, width=2.5, dash="dash"),
+                                customdata=bt[["p10", "p90"]], hovertemplate="Pronóstico: %{y:.0f} (%{customdata[0]:.0f} a %{customdata[1]:.0f})<extra></extra>")
+                fig.add_scatter(x=bt.index, y=bt["real"], name="Lo que ocurrió", mode="lines+markers", line=dict(color=NAVY, width=2),
+                                marker=dict(size=9, line=dict(color=FONDO, width=2)), hovertemplate="Real: %{y:.0f}<extra></extra>")
+                fig.update_layout(hovermode="x unified", yaxis_rangemode="tozero",
+                                  xaxis=eje_meses(bt.index))
+                fig = estilo(fig, 360, "Fallas mes a mes en el último año, con el pronóstico hecho un año antes")
+                fig.update_xaxes(showgrid=False)
+                grafico(fig)
 
-# 10. Glosario y método
-with tabs[9]:
-    st.markdown("""
-#### Glosario
-| Término | Qué significa | Cómo usarlo |
-|---|---|---|
-| **Monte Carlo** | Técnica que simula miles de futuros posibles a partir del comportamiento histórico. | En lugar de un solo número, da un rango y la probabilidad de cada resultado. |
-| **Escenario más probable (P50)** | La mitad de los futuros simulados quedan por debajo y la otra mitad por encima. | Valor central para planear. |
-| **Rango probable (P10–P90 / P5–P95)** | Intervalo donde cae el resultado 8 (o 9) de cada 10 escenarios simulados. | El extremo alto corresponde a un escenario desfavorable. |
-| **MTBF** | Tiempo medio entre el inicio de una falla y el de la siguiente. | Más alto significa fallas menos frecuentes. |
-| **MTTR** | Duración media de la parada por falla registrada en SAP. | Más bajo significa paradas más cortas. |
-| **Disponibilidad por fallas** | Porcentaje del tiempo calendario (24 h, todos los días) sin parada por avisos de falla de SAP: 1 − MTTR / MTBF. | No incluye paradas programadas, preventivos ni cambios de producto; no equivale a la disponibilidad del OEE. |
-| **β de Weibull** | Describe cómo cambia el riesgo con el tiempo desde la última falla: < 1 baja, ≈ 1 constante, > 1 sube. | Describe el patrón de los datos; no identifica la causa de las fallas. |
-| **η de Weibull** | Vida característica: tiempo en que ya falló el 63 % de las veces. | Escala de tiempo típica entre fallas. |
-| **Pareto 80/20** | Cuántos equipos acumulan el 80 % de las horas perdidas registradas. | Muestra dónde se concentran las horas de parada. |
-| **Validación retrospectiva** | Pronosticar el último año sin verlo y compararlo con la realidad. | Indica cuánto confiar en el pronóstico. |
-""")
-    st.markdown(rf"""
+        if an.ajustes:
+            with st.expander("Análisis técnico del tiempo entre fallas", icon=":material/science:"):
+                conclusion("info", nv.lectura_confiabilidad(an.ajustes[0].dist, an.ajustes[0].nombre,
+                                                            an.ajuste.nombre if an.ajuste and metodo == "renovacion" else None)
+                           + ("\n\n" + nv.patron_falla(an.weibull.params[0]) if an.weibull else ""))
+                st.caption("Estas curvas usan todo el historial elegido; el pronóstico toma de ellas la forma y ajusta la escala al ritmo de referencia.")
+                x = np.sort(an.tbf)
+                t = np.linspace(0, np.percentile(x, 99), 300)[1:]
+                c1, c2 = st.columns(2)
+                fig = go.Figure(go.Scatter(x=x, y=1 - np.arange(1, len(x) + 1) / len(x), name="Datos reales",
+                                           line=dict(color=GRIS, width=4, shape="hv")))
+                for a in an.ajustes:
+                    fig.add_scatter(x=t, y=a.dist.sf(t), name=a.nombre, line=dict(color=COLOR_DIST[a.nombre], width=2))
+                fig.update_layout(xaxis=dict(title="Días desde la última falla", range=[0, t[-1]]),
+                                  yaxis=dict(tickformat=".0%"), hovermode="x unified")
+                grafico(estilo(fig, 380, "Probabilidad de seguir sin fallar"), c1)
+                fig = go.Figure()
+                for a in an.ajustes:
+                    with np.errstate(all="ignore"):
+                        h = a.dist.pdf(t) / a.dist.sf(t)
+                    fig.add_scatter(x=t, y=h, name=a.nombre, line=dict(color=COLOR_DIST[a.nombre], width=2))
+                fig.update_layout(xaxis_title="Días desde la última falla", hovermode="x unified",
+                                  yaxis=dict(type="log", tickvals=[0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20],
+                                             ticktext=["0,01", "0,02", "0,05", "0,1", "0,2", "0,5", "1", "2", "5", "10", "20"]))
+                grafico(estilo(fig, 380, "Tasa de falla (fallas por día)"), c2)
+                mejor = an.ajustes[0].aic
+                st.dataframe(pd.DataFrame([{
+                    "Modelo": a.nombre, "Parámetros": a.parametros(), "Tiempo medio entre fallas (días)": a.media,
+                    "AIC": a.aic, "Diferencia con el mejor": a.aic - mejor, "Distancia KS": a.ks,
+                } for a in an.ajustes]), hide_index=True, width="stretch", column_config={
+                    "Tiempo medio entre fallas (días)": st.column_config.NumberColumn(format="%.2f"),
+                    "AIC": st.column_config.NumberColumn(format="%.0f", help="Criterio de Akaike: menor es mejor."),
+                    "Diferencia con el mejor": st.column_config.NumberColumn(format="%.1f"),
+                    "Distancia KS": st.column_config.NumberColumn(format="%.3f", help="Máxima diferencia entre datos y modelo: menor es mejor."),
+                })
+                if an.weibull:
+                    beta, _, eta = an.weibull.params
+                    n = len(x)
+                    f = (np.arange(1, n + 1) - 0.3) / (n + 0.4)
+                    lx, ly = np.log(x), np.log(-np.log(1 - f))
+                    fig = go.Figure(go.Scattergl(x=lx, y=ly, mode="markers", name="Fallas reales", marker=dict(color=rgba(AZUL, .45), size=5)))
+                    xl = np.array([lx.min(), lx.max()])
+                    fig.add_scatter(x=xl, y=beta * (xl - np.log(eta)), name=f"Weibull β={num(beta, 2)}, η={num(eta, 2)} d",
+                                    line=dict(color=NAVY, width=2))
+                    fig.update_layout(xaxis_title="ln(tiempo entre fallas)", yaxis_title="ln(−ln(1−F))")
+                    grafico(estilo(fig, 380, "Papel Weibull: cuanto más cerca de la recta, mejor describe el modelo los datos"))
+
+
+# 7. Informe y método
+if t_inf.open:
+    with t_inf:
+        seccion("Informe en PDF", "Usa la línea, los filtros y los ajustes seleccionados")
+        i1, i2 = st.columns([1.2, 1])
+        with i1:
+            elegidas = st.pills("Secciones del informe", options=list(ip.SECCIONES), format_func=ip.SECCIONES.get,
+                                selection_mode="multi", key=inicial("secciones_pdf", list(ip.SECCIONES)))
+            st.caption("La portada con el resumen siempre se incluye.")
+        with i2:
+            autor = st.text_input("Elaborado por", placeholder="Nombre y cargo", key="autor_pdf")
+            notas = st.text_area("Notas del responsable (opcional)", height=96, key="notas_pdf",
+                                 placeholder="Observaciones del área de mantenimiento sobre este período…")
+        firma = (proceso, tuple(causas), tuple(equipos), str(desde), tuple(cfg.items()), confianza,
+                 meta_mes, presupuesto, meta_total, ventana, tuple(elegidas or []), autor, notas)
+        if st.button("Generar informe PDF", type="primary", icon=":material/picture_as_pdf:"):
+            with st.spinner("Armando el informe con gráficos y tablas…"):
+                comp = comparar(base_lineas, CORTE, cfg, INICIOS, LO, HI)
+                try:
+                    vc = validar(unidad, CORTE, cfg, inicio_obs)
+                except ValueError:
+                    vc = None
+                contexto = dict(
+                    an=an, sim=sim, lo=LO, hi=HI, confianza=confianza, horizonte=horizonte, n_sim=n_sim, corte=CORTE,
+                    nombre=nombre, metodo=mf.METODOS[metodo], tono=tono, etiqueta=etiqueta, resumen=texto, periodo=PERIODO,
+                    base=mf.BASES[base_ritmo], incertidumbre=incertidumbre, pct_parada=pct_parada,
+                    autor=autor, notas=notas, rq=rq, ventana=ventana, unidad=unidad, vc=vc, comp=comp,
+                    metas=dict(meta_mes=meta_mes, presupuesto=presupuesto, meta_total=meta_total),
+                    lectura_fallas=nv.lectura_trayectorias(sim.meses, sim.fallas, an.mensual, LO, HI, confianza, "fallas",
+                                                           n_sim, min(120, n_sim), an.mes_en_curso),
+                    lectura_horas=nv.lectura_trayectorias(sim.meses, sim.horas, an.mensual.rename(columns={"horas": "h"}),
+                                                          LO, HI, confianza, "h", n_sim, 120, an.mes_en_curso, resumida=True),
+                    lectura_equipos=nv.lectura_equipos(rq, ventana, n80, u12["fallas"] / u12["dias"]) + "\n\n" + nv.lectura_cambios(mf.cambios_equipos(unidad, CORTE, inicio_obs=inicio_obs)),
+                    lectura_causas=nv.lectura_causas(unidad),
+                    lectura_metas=nv.lectura_escenarios(sim.fallas, meta_mes, tot_h, presupuesto, tot_f, meta_total, horizonte),
+                    lectura_validacion=nv.lectura_validacion(vc) if vc is not None else None,
+                    lectura_comparativo=nv.lectura_comparativo(comp),
+                )
+                st.session_state["pdf"] = (firma, ip.generar(contexto, list(elegidas or [])))
+        guardado = st.session_state.get("pdf")
+        if guardado and guardado[0] == firma:
+            st.download_button(f"Descargar informe ({num(len(guardado[1]) / 1024)} KB)", guardado[1], type="primary",
+                               icon=":material/download:", file_name=f"informe_fallas_{proceso.replace(' ', '_')}_{CORTE:%Y%m%d}.pdf",
+                               mime="application/pdf")
+        elif guardado:
+            st.info("Cambió la selección o los ajustes: genere el informe de nuevo para actualizarlo.", icon=":material/refresh:")
+
+        with st.container(key="metodo_txt"):
+            st.markdown(f"""
 #### Cómo se calcula
-1. **Datos.** Cada aviso de SAP con parada es una falla. Se combina fecha y hora de inicio; las fallas simultáneas se
-   separan un minuto para no perder ninguna. {"Se usan todas las duraciones de parada registradas." if pct_parada >= 100 else f"Se descartan las duraciones por encima del percentil P{pct_parada:g}."}
-2. **Tiempo entre fallas.** Se mide el tiempo entre cada falla y la siguiente en la selección y se ajustan cuatro modelos
-   (Weibull, Gamma, Lognormal, Exponencial). Se usa el de menor AIC.
-3. **Simulación.** Desde la última falla real se encadenan tiempos aleatorios del modelo hasta cubrir el horizonte, y se
-   cuentan las fallas de cada mes. A cada falla se le asigna una duración aleatoria. Se repite {num(n_sim)} veces.
-4. **Métodos alternativos** (Ajustes avanzados): *bootstrap* remuestrea los tiempos reales sin suponer un modelo;
-   *Poisson-Gamma* simula directamente el número de fallas de cada mes, respetando que hay meses buenos y malos.
-5. **Riesgo por equipo.** Probabilidad de fallar en la ventana dado el tiempo $t$ que lleva sin fallar:
-   $P = 1 - R(t+w)/R(t)$, con Weibull propio si el equipo tiene 7 o más fallas; si no, tasa constante
-   $P = 1 - e^{{-\lambda w}}$. El número esperado de fallas en la ventana se obtiene simulando sus fallas sucesivas
-   (o $\lambda w$ con tasa constante), y las horas esperadas son ese número por las horas promedio de parada del equipo.
-6. **Indicadores.** MTBF = promedio del tiempo entre inicios de fallas consecutivas. MTTR = horas de parada
-   promedio por falla. Disponibilidad por fallas = $1 - \text{{MTTR}}/\text{{MTBF}}$.
+1. **Datos.** Cada aviso de SAP con parada es una falla. {"Se usan todas las duraciones registradas." if pct_parada >= 100 else f"Se descartan los avisos con duración por encima del percentil P{pct_parada:g}."}
+2. **Ritmo de fallas.** Se cuenta cuántas fallas hubo en el período de referencia ({mf.BASES[base_ritmo].lower()}).
+   Con pocas fallas recientes, el ritmo se apoya en parte en todo el historial.
+3. **Patrón entre fallas.** Se ajustan cuatro modelos (Weibull, Gamma, Lognormal, Exponencial) al tiempo entre una falla y la
+   siguiente, y se usa el de menor AIC. De ahí sale si las fallas llegan agrupadas o repartidas.
+4. **Duración de las paradas.** Cada falla simulada toma la duración de una parada real de los últimos 24 meses.
+5. **Incertidumbre.** El ritmo de un año no se repite exacto al siguiente. Cada uno de los {num(n_sim)} escenarios usa un ritmo
+   algo distinto (variación típica de ±{pct(incertidumbre)}).
+6. **Riesgo por equipo.** Fallas esperadas = ritmo del equipo × días de la ventana; un aviso de hace 6 meses pesa la mitad
+   que uno de hoy. Probabilidad de fallar = 1 − e^(−fallas esperadas). Horas esperadas = fallas esperadas × horas por falla.
+7. **Indicadores.** MTBF = horas calendario / número de fallas. MTTR = horas de parada / número de fallas. Disponibilidad por
+   fallas = 1 − horas de parada / horas calendario.
+
+#### Glosario
+| Término | Qué significa |
+|---|---|
+| **Monte Carlo** | Simular miles de futuros posibles a partir de los datos, para obtener un rango y no un solo número. |
+| **P{LO} y P{HI}** | Límites del rango: {confianza} de cada 100 escenarios quedan entre ellos. |
+| **Valor central (P50)** | La mitad de los escenarios queda por debajo y la otra mitad por encima. |
+| **MTBF** | Tiempo medio entre fallas. Más alto significa fallas menos frecuentes. |
+| **MTTR** | Horas de parada por falla registrada en SAP. Más bajo significa paradas más cortas. |
+| **Disponibilidad por fallas** | Tiempo calendario (24 h, todos los días) sin parada por avisos de falla. No equivale a la disponibilidad del OEE. |
+| **β de Weibull** | Cómo cambia el riesgo con el tiempo desde la última falla: menor que 1 baja, cerca de 1 no cambia, mayor que 1 sube. |
 
 #### Limitaciones
-- Supone que la operación y el mantenimiento seguirán como en el período analizado. Si hubo cambios importantes,
-  acorte el historial en Ajustes avanzados.
-- A nivel de línea se agregan muchos equipos; para decidir sobre un activo concreto use el filtro de equipos.
+- Supone que la operación y el mantenimiento siguen de forma parecida al período de referencia. No conoce cambios futuros.
+- En número de fallas, el promedio pronosticado acierta más o menos igual que suponer que se repite el año anterior. Lo que añade la
+  simulación es el rango, las probabilidades de cumplir una meta y el detalle por equipo. Vea la pestaña «Validación».
+- Solo cuenta los avisos de falla de SAP: lo que no se registra no aparece.
 """)
 
 # ── Exportación ────────────────────────────────────────────────────────────
 
 def reporte_excel() -> bytes:
+    comp = comparar(base_lineas, CORTE, cfg, INICIOS, LO, HI)
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as w:
-        pd.DataFrame({"Resumen ejecutivo": [nombre, f"Tendencia: {etiqueta}",
-                                            *texto.replace("**", "").split("\n\n")]}).to_excel(
+        pd.DataFrame({"Resumen": [nombre, f"Último año: {etiqueta}", *texto.replace("**", "").split("\n\n")]}).to_excel(
             w, sheet_name="Resumen", index=False)
         pd.DataFrame({
-            "Indicador": ["Método", "Modelo TBF", "Escenarios", "Horizonte (meses)", "Historial desde", "Corte de datos",
-                          "Fallas en la selección", "Fallas esperadas", f"Fallas P{LO}", f"Fallas P{HI}",
-                          "Horas de parada esperadas", f"Horas P{HI}", "MTBF (h)", "MTTR (h)", "Disponibilidad",
-                          "Fallas últimos 12 m"],
-            "Valor": [mf.METODOS[metodo], an.ajuste.parametros() if an.ajuste else "—", n_sim, horizonte,
-                      f"{an.desde:%Y-%m-%d}", f"{CORTE:%Y-%m-%d %H:%M}", an.n_fallas, round(tot_f.mean(), 1),
-                      np.percentile(tot_f, LO), np.percentile(tot_f, HI), round(tot_h.mean(), 1),
+            "Indicador": ["Método", "Ritmo de referencia", "Variación del ritmo", "Modelo TBF", "Escenarios", "Horizonte (meses)",
+                          "Historial desde", "Corte de datos", "Fallas en la selección", "Fallas esperadas", f"Fallas P{LO}",
+                          f"Fallas P{HI}", "Horas de parada esperadas", f"Horas P{LO}", f"Horas P{HI}", f"MTBF (h), {PERIODO.lower()}",
+                          f"MTTR (h), {PERIODO.lower()}", f"Disponibilidad por fallas, {PERIODO.lower()}", "Fallas últimos 12 m"],
+            "Valor": [mf.METODOS[metodo], mf.BASES[base_ritmo], incertidumbre, an.ajuste.parametros() if an.ajuste else "", n_sim,
+                      horizonte, f"{an.desde:%Y-%m-%d}", f"{CORTE:%Y-%m-%d %H:%M}", an.n_fallas, round(tot_f.mean(), 1),
+                      np.percentile(tot_f, LO), np.percentile(tot_f, HI), round(tot_h.mean(), 1), round(np.percentile(tot_h, LO), 1),
                       round(np.percentile(tot_h, HI), 1), round(an.mtbf_h, 2), round(an.mttr_h, 2),
                       round(an.disponibilidad, 4), ult_f],
         }).to_excel(w, sheet_name="Indicadores", index=False)
         sim.tabla(LO, HI).round(2).to_excel(w, sheet_name="Pronostico_mensual", index=False)
         an.mensual.rename_axis("Mes").reset_index().to_excel(w, sheet_name="Historico_mensual", index=False)
         rq.to_excel(w, sheet_name="Riesgo_equipos", index=False)
+        mf.cambios_equipos(unidad, CORTE, inicio_obs=inicio_obs).to_excel(w, sheet_name="Cambios_equipos", index=False)
         comp.to_excel(w, sheet_name="Comparativo_lineas", index=False)
     return buf.getvalue()
 
@@ -1350,7 +1481,7 @@ def reporte_excel() -> bytes:
 with caja_descarga:
     st.divider()
     st.download_button(
-        "Descargar reporte en Excel", reporte_excel(), type="primary", width="stretch",
+        "Descargar reporte en Excel", reporte_excel, type="primary", width="stretch", on_click="ignore",
         file_name=f"pronostico_fallas_{proceso.replace(' ', '_')}_{CORTE:%Y%m%d}.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         icon=":material/download:",

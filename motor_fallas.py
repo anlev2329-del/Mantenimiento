@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import pandas as pd
@@ -35,6 +35,13 @@ COLUMNAS_REQUERIDAS = {"Proceso", "Fecha_Inicio_averia", "Duracion_de_parada (Ho
 # Fallas registradas a la misma hora se separan un minuto para que el TBF sea positivo.
 MIN_TBF_DIAS = 1 / 1440
 BLOQUE_SIM = 4000
+
+# Valores fijados con validación fuera de muestra (6 líneas, cortes mensuales 2022-2026):
+DIAS_RITMO = 365          # el ritmo de fallas se mide con los últimos 12 meses
+DIAS_PARADAS = 730        # la duración de las paradas, con los últimos 24 (las largas son escasas)
+INCERTIDUMBRE_RITMO = 0.30  # desviación (log) con que el ritmo futuro se aparta del último año
+VIDA_MEDIA_EQUIPO = 180   # días en que un aviso pierde la mitad de su peso en el riesgo por equipo
+BASES = {"reciente": "Últimos 12 meses", "completo": "Todo el historial"}
 
 
 def _hora_a_timedelta(v) -> pd.Timedelta:
@@ -172,8 +179,10 @@ class ConfigSim:
     n_sim: int = 5000
     horizonte: int = 12
     semilla: int = 42
-    modelo_parada: str = "lognormal"
+    modelo_parada: str = "empirico"
     percentil_parada: float = 100.0   # 100 = usar todas las paradas registradas
+    base: str = "reciente"            # período que fija el ritmo de fallas y la duración de las paradas
+    incertidumbre: float = INCERTIDUMBRE_RITMO
 
 
 @dataclass
@@ -206,43 +215,43 @@ def _muestreador_parada(paradas: np.ndarray, modelo: str, rng: np.random.Generat
     p_cero = 1 - len(positivas) / len(paradas)
     s, _, escala = stats.lognorm.fit(positivas, floc=0)
     tope = positivas.max()
-    return lambda n: np.minimum(rng.lognormal(np.log(escala), s, size=n), tope) * (rng.uniform(size=n) >= p_cero)
+    crudo = lambda n: np.minimum(rng.lognormal(np.log(escala), s, size=n), tope)
+    ajuste = positivas.mean() / crudo(50000).mean()      # conserva las horas promedio observadas
+    return lambda n: crudo(n) * ajuste * (rng.uniform(size=n) >= p_cero)
 
 
-def _residual_parametrico(dist, edad: float, rng: np.random.Generator):
-    """Tiempo hasta la próxima falla dado que ya pasaron `edad` días sin fallar."""
-    f_edad = float(dist.cdf(edad))
-
-    def muestrear(n: int) -> np.ndarray:
-        with np.errstate(all="ignore"):
-            x = dist.ppf(f_edad + rng.uniform(size=n) * (1 - f_edad)) - edad
-        malos = ~np.isfinite(x) | (x < 0)
-        x[malos] = dist.rvs(size=int(malos.sum()), random_state=rng)
-        return x
-
-    return muestrear
+def _residual_parametrico(dist, edad: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """Tiempo hasta la próxima falla dado que ya pasaron `edad` días sin fallar (un valor por escenario)."""
+    f_edad = dist.cdf(edad)
+    with np.errstate(all="ignore"):
+        x = dist.ppf(f_edad + rng.uniform(size=len(edad)) * (1 - f_edad)) - edad
+    malos = ~np.isfinite(x) | (x < 0)
+    x[malos] = dist.rvs(size=int(malos.sum()), random_state=rng)
+    return x
 
 
-def _residual_empirico(tbf: np.ndarray, edad: float, rng: np.random.Generator):
-    candidatos = tbf[tbf > edad] - edad
-    if len(candidatos) == 0:
-        return lambda n: rng.choice(tbf, size=n)
-    return lambda n: rng.choice(candidatos, size=n)
+def _residual_empirico(tbf: np.ndarray, edad: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    orden = np.sort(tbf)
+    primero = np.searchsorted(orden, edad, side="right")
+    i = primero + (rng.uniform(size=len(edad)) * (len(orden) - primero)).astype(int)
+    fuera = primero >= len(orden)
+    return np.where(fuera, rng.choice(tbf, size=len(edad)), orden[np.minimum(i, len(orden) - 1)] - edad)
 
 
-def _renovacion(muestreo, primero, bordes: np.ndarray, n_sim: int, muestreo_parada):
-    """Tiempos medidos desde el corte de datos; `primero` muestrea la vida residual."""
+def _renovacion(muestreo, residual, edad: float, factor: np.ndarray, bordes: np.ndarray, n_sim: int, muestreo_parada):
+    """Fallas sucesivas desde el corte. `factor` acelera (>1) o frena (<1) el ritmo de cada escenario."""
     n_meses = len(bordes) - 1
     horizonte = bordes[-1]
-    media = float(np.mean(muestreo(20000)))
+    media = float(np.mean(muestreo(20000))) / float(np.mean(factor))
     bloque = int(np.ceil(horizonte / max(media, 1e-6) * 1.3)) + 10
     fallas = np.zeros((n_sim, n_meses), dtype=np.int64)
     horas = np.zeros((n_sim, n_meses))
     for a in range(0, n_sim, BLOQUE_SIM):
         n = min(BLOQUE_SIM, n_sim - a)
-        tiempos = np.cumsum(np.hstack([primero(n)[:, None], muestreo((n, bloque - 1))]), axis=1)
+        f = factor[a:a + n, None]
+        tiempos = np.cumsum(np.hstack([residual(edad * f[:, 0])[:, None], muestreo((n, bloque - 1))]) / f, axis=1)
         while tiempos[:, -1].min() < horizonte:
-            extra = np.cumsum(muestreo((n, bloque)), axis=1) + tiempos[:, -1:]
+            extra = np.cumsum(muestreo((n, max(bloque // 3, 10))) / f, axis=1) + tiempos[:, -1:]
             tiempos = np.hstack([tiempos, extra])
         idx = np.searchsorted(bordes, tiempos, side="right") - 1
         validos = (idx >= 0) & (idx < n_meses)
@@ -252,14 +261,22 @@ def _renovacion(muestreo, primero, bordes: np.ndarray, n_sim: int, muestreo_para
     return fallas, horas
 
 
-def _binomial_negativa(conteos: np.ndarray, n_sim: int, n_meses: int, rng: np.random.Generator) -> np.ndarray:
+def _poisson_gamma(conteos: np.ndarray, medias: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """Conteos mensuales con media `medias` y la sobredispersión observada en el historial."""
     m, v = conteos.mean(), conteos.var(ddof=1)
-    forma = (n_sim, n_meses)
     if v > m > 0:
-        lam = rng.gamma(m * m / (v - m), (v - m) / m, size=forma)
-    else:
-        lam = np.full(forma, m)
-    return rng.poisson(lam)
+        k = m * m / (v - m)
+        medias = rng.gamma(k, medias / k)
+    return rng.poisson(medias)
+
+
+def indicadores(df: pd.DataFrame, fin: pd.Timestamp, dias: float, n_lineas: int = 1) -> dict:
+    """Fallas, horas, MTBF, MTTR y disponibilidad en los `dias` anteriores a `fin`."""
+    g = df[(df["inicio"] > fin - pd.Timedelta(days=dias)) & (df["inicio"] <= fin)]
+    n, horas = len(g), float(g["duracion_h"].clip(lower=0).sum())
+    return {"fallas": n, "horas": horas, "dias": dias,
+            "mtbf_h": dias * 24 / max(n, 1), "mttr_h": horas / n if n else 0.0,
+            "disponibilidad": max(0.0, 1 - horas / (dias * 24 * max(n_lineas, 1)))}
 
 
 @dataclass
@@ -275,35 +292,39 @@ class Analisis:
     sim: ResultadoSim
     config: ConfigSim
     mes_en_curso: dict | None = None
+    actual: dict | None = None       # indicadores del período de referencia
+    anterior: dict | None = None     # los mismos, en los 12 meses previos (si hay datos)
+    n_lineas: int = 1
+    ult12: dict | None = None        # indicadores de los últimos 365 días
 
     @property
     def mtbf_h(self) -> float:
-        return float(self.tbf.mean() * 24)
+        """Horas calendario por falla en el período de referencia."""
+        return self.actual["mtbf_h"]
 
     @property
     def mttr_h(self) -> float:
         """Horas de parada promedio por falla (incluye los avisos sin parada, con duración 0)."""
-        return float(self.paradas.mean())
+        return self.actual["mttr_h"]
 
     @property
     def disponibilidad(self) -> float:
-        """Fracción del tiempo calendario (24 h × 365 d) sin parada por fallas registradas.
-
-        El MTBF se mide de inicio a inicio de avería, así que ya incluye la reparación: 1 − MTTR / MTBF.
-        """
-        return max(0.0, 1 - self.mttr_h / self.mtbf_h) if self.mtbf_h > 0 else float("nan")
+        """1 − horas de parada por fallas / (horas calendario × número de líneas)."""
+        return self.actual["disponibilidad"]
 
     @property
     def ultimos_12(self) -> tuple[int, float]:
-        completos = self.mensual[~self.mensual["parcial"]].tail(12)
-        return int(completos["fallas"].sum()), float(completos["horas"].sum())
+        """Fallas y horas de parada reales de los últimos 365 días."""
+        return self.ult12["fallas"], self.ult12["horas"]
 
     @property
     def weibull(self) -> Ajuste | None:
         return next((a for a in self.ajustes if a.nombre == "Weibull"), None)
 
 
-def analizar_unidad(df: pd.DataFrame, corte: pd.Timestamp, cfg: ConfigSim) -> Analisis:
+def analizar_unidad(df: pd.DataFrame, corte: pd.Timestamp, cfg: ConfigSim,
+                    inicio_obs: pd.Timestamp | None = None, n_lineas: int | None = None) -> Analisis:
+    """`inicio_obs`: desde cuándo se registran avisos de la línea (no la primera falla de la selección)."""
     if len(df) < 6:
         raise ValueError("Se necesitan al menos 6 fallas en la selección para pronosticar. Amplíe los filtros.")
     tbf = tiempos_entre_fallas(df["inicio"])
@@ -311,7 +332,23 @@ def analizar_unidad(df: pd.DataFrame, corte: pd.Timestamp, cfg: ConfigSim) -> An
     dur = dur[np.isfinite(dur) & (dur >= 0)]
     if not (dur > 0).any():
         raise ValueError("La selección no tiene duraciones de parada válidas.")
-    paradas = dur if cfg.percentil_parada >= 100 else dur[dur <= np.percentile(dur[dur > 0], cfg.percentil_parada)]
+    tope = np.inf if cfg.percentil_parada >= 100 else np.percentile(dur[dur > 0], cfg.percentil_parada)
+    df = df[~(df["duracion_h"] > tope)]
+    inicio_obs = df["inicio"].min() if inicio_obs is None else min(inicio_obs, df["inicio"].min())
+    n_lineas = df["Proceso"].nunique() if n_lineas is None else n_lineas
+    observado = max((corte - inicio_obs) / pd.Timedelta(days=1), 1.0)
+    dias_ref = min(DIAS_RITMO, observado) if cfg.base == "reciente" else observado
+    actual = indicadores(df, corte, dias_ref, n_lineas)
+    anterior = None
+    if observado >= 2 * DIAS_RITMO:
+        anterior = indicadores(df, corte - pd.Timedelta(days=DIAS_RITMO), DIAS_RITMO, n_lineas)
+    # Ritmo de fallas por día; con pocas fallas recientes se apoya en el historial completo (3 fallas de peso).
+    tasa_total = len(df) / observado
+    tasa = (actual["fallas"] + 3) / (dias_ref + 3 / tasa_total)
+    recientes = df if cfg.base == "completo" else df[df["inicio"] > corte - pd.Timedelta(days=DIAS_PARADAS)]
+    paradas = recientes["duracion_h"].dropna().clip(lower=0).to_numpy(dtype=float)
+    if len(paradas) < 30 or not (paradas > 0).any():
+        paradas = df["duracion_h"].dropna().clip(lower=0).to_numpy(dtype=float)
 
     ajustes = ajustar_distribuciones(tbf)
     ajuste = None
@@ -329,9 +366,14 @@ def analizar_unidad(df: pd.DataFrame, corte: pd.Timestamp, cfg: ConfigSim) -> An
     meses = pd.date_range(inicio, periods=cfg.horizonte + 1, freq="MS")
     muestreo_parada = _muestreador_parada(paradas, cfg.modelo_parada, rng)
 
+    # Cada escenario tiene su propio ritmo: el año próximo no repite exactamente el de referencia (media 1).
+    s = cfg.incertidumbre
+    ritmo = np.exp(rng.normal(0, s, cfg.n_sim) - s * s / 2) if s > 0 else np.ones(cfg.n_sim)
+
     if cfg.metodo == "binomial_negativa":
-        conteos = mensual.loc[~mensual["parcial"], "fallas"].to_numpy(dtype=float)
-        fallas = _binomial_negativa(conteos, cfg.n_sim, cfg.horizonte, rng)
+        conteos = mensual.loc[~mensual["parcial"], "fallas"].tail(24).to_numpy(dtype=float)
+        dias = np.diff(meses.to_numpy()) / np.timedelta64(1, "D")
+        fallas = _poisson_gamma(conteos, tasa * dias[None, :] * ritmo[:, None], rng)
         if parcial:
             restante = (meses[1] - corte) / (meses[1] - meses[0])
             fallas[:, 0] = rng.binomial(fallas[:, 0], restante)
@@ -341,13 +383,16 @@ def analizar_unidad(df: pd.DataFrame, corte: pd.Timestamp, cfg: ConfigSim) -> An
         edad = max((corte - df["inicio"].max()) / pd.Timedelta(days=1), 0.0)
         if cfg.metodo == "bootstrap":
             muestreo = lambda size: rng.choice(tbf, size=size)
-            primero = _residual_empirico(tbf, edad, rng)
+            residual = lambda e: _residual_empirico(tbf, e, rng)
+            media_tbf = tbf.mean()
         else:
             dist = ajuste.dist
             muestreo = lambda size: dist.rvs(size=size, random_state=rng)
-            primero = _residual_parametrico(dist, edad, rng)
+            residual = lambda e: _residual_parametrico(dist, e, rng)
+            media_tbf = float(dist.mean())
         bordes = ((meses - corte) / pd.Timedelta(days=1)).to_numpy(dtype=float)
-        fallas, horas = _renovacion(muestreo, primero, bordes, cfg.n_sim, muestreo_parada)
+        # La forma (agrupamiento) sale de todo el historial; la escala se ajusta al ritmo de referencia.
+        fallas, horas = _renovacion(muestreo, residual, edad, tasa * media_tbf * ritmo, bordes, cfg.n_sim, muestreo_parada)
 
     mes_en_curso = None
     if parcial:
@@ -360,19 +405,21 @@ def analizar_unidad(df: pd.DataFrame, corte: pd.Timestamp, cfg: ConfigSim) -> An
         n_fallas=len(df), desde=df["inicio"].min(), corte=corte, tbf=tbf, paradas=paradas,
         ajustes=ajustes, ajuste=ajuste, mensual=mensual,
         sim=ResultadoSim(meses[:-1], fallas, horas), config=cfg, mes_en_curso=mes_en_curso,
+        actual=actual, anterior=anterior, n_lineas=n_lineas,
+        ult12=indicadores(df, corte, min(DIAS_RITMO, observado), n_lineas),
     )
 
 
-def backtest(df: pd.DataFrame, corte: pd.Timestamp, cfg: ConfigSim, meses: int = 12) -> pd.DataFrame:
+def backtest(df: pd.DataFrame, corte: pd.Timestamp, cfg: ConfigSim, meses: int = 12,
+             inicio_obs: pd.Timestamp | None = None) -> pd.DataFrame:
     """Pronostica los últimos `meses` completos usando solo la historia previa y los compara con lo real."""
     real = serie_mensual(df, corte)
     real = real[~real["parcial"]].tail(meses)
     if len(real) < meses:
         raise ValueError("No hay suficientes meses completos para la validación retrospectiva.")
     inicio_prueba = real.index[0]
-    entrenamiento = df[df["inicio"] < inicio_prueba]
-    corte_ent = inicio_prueba - pd.Timedelta(seconds=1)
-    a = analizar_unidad(entrenamiento, corte_ent, ConfigSim(**{**cfg.__dict__, "horizonte": meses}))
+    a = analizar_unidad(df[df["inicio"] < inicio_prueba], inicio_prueba - pd.Timedelta(seconds=1),
+                        replace(cfg, horizonte=meses), inicio_obs)
     f = a.sim.fallas
     return pd.DataFrame({
         "real": real["fallas"].to_numpy(),
@@ -383,73 +430,144 @@ def backtest(df: pd.DataFrame, corte: pd.Timestamp, cfg: ConfigSim, meses: int =
     }, index=real.index)
 
 
-def _fallas_esperadas_weibull(c: float, eta: float, edad: float, ventana: float, rng: np.random.Generator,
-                              n: int = 4000, max_pasos: int = 500) -> float:
-    """Número esperado de fallas en la ventana para un proceso de renovación Weibull que lleva `edad` días sin fallar."""
-    u = rng.uniform(size=n)
-    t = eta * ((edad / eta) ** c - np.log(u)) ** (1 / c) - edad      # vida residual
-    cuenta = np.zeros(n)
-    vivos = t <= ventana
-    for _ in range(max_pasos):
-        if not vivos.any():
+def validar_cortes(df: pd.DataFrame, corte: pd.Timestamp, cfg: ConfigSim, inicio_obs: pd.Timestamp | None = None,
+                   meses: int = 12, n_cortes: int = 10, paso: int = 3) -> pd.DataFrame:
+    """Repite el pronóstico a `meses` en varios momentos del pasado, viendo en cada uno solo los datos previos.
+
+    Compara el total real con el rango P10–P90, con la media y con suponer que se repite el año anterior.
+    """
+    inicio_obs = df["inicio"].min() if inicio_obs is None else inicio_obs
+    mensual = serie_mensual(df, corte)
+    completos = mensual[~mensual["parcial"]]
+    cfg = replace(cfg, horizonte=meses, n_sim=1500)
+    filas = []
+    for k in range(n_cortes):
+        i = len(completos) - meses - k * paso
+        if i < 0:
             break
-        cuenta += vivos
-        t = np.where(vivos, t + eta * rng.weibull(c, size=n), t)
-        vivos = vivos & (t <= ventana)
-    return float(cuenta.mean())
+        c = completos.index[i]
+        previo = df[df["inicio"] < c]
+        if (c - inicio_obs).days < 360 or len(previo) < 12:
+            break
+        try:
+            a = analizar_unidad(previo, c - pd.Timedelta(seconds=1), cfg, inicio_obs)
+        except ValueError:
+            break
+        real = completos.iloc[i:i + meses]
+        antes = previo[previo["inicio"] >= c - pd.DateOffset(months=12)]
+        f, h = a.sim.fallas.sum(1), a.sim.horas.sum(1)
+        filas.append({
+            "corte": c, "fallas_real": int(real["fallas"].sum()), "fallas": f.mean(),
+            "fallas_lo": np.percentile(f, 10), "fallas_hi": np.percentile(f, 90), "fallas_igual": len(antes) * meses / 12,
+            "horas_real": float(real["horas"].sum()), "horas": h.mean(),
+            "horas_lo": np.percentile(h, 10), "horas_hi": np.percentile(h, 90),
+            "horas_igual": float(antes["duracion_h"].sum()) * meses / 12,
+        })
+    if len(filas) < 2:
+        raise ValueError("No hay suficiente historial para comprobar el pronóstico en varios momentos del pasado.")
+    return pd.DataFrame(filas).iloc[::-1].reset_index(drop=True)
+
+
+def _tasa_equipos(edad: np.ndarray, codigo: np.ndarray, n: int, observado: float, lista_completa: bool) -> np.ndarray:
+    """Fallas por día de cada equipo; cada aviso pierde la mitad de su peso cada VIDA_MEDIA_EQUIPO días."""
+    a = np.log(2) / VIDA_MEDIA_EQUIPO
+    expuesto = (1 - np.exp(-a * observado)) / a
+    peso = np.bincount(codigo, weights=np.exp(-a * edad), minlength=n)
+    k = 0.3                                              # apoyo en la media de los equipos de la selección
+    tasa = (peso + k) / (expuesto + k * n * expuesto / max(peso.sum(), 1e-9))
+    # El total sale del ritmo de los últimos 12 meses, menos la parte que aportan equipos sin avisos previos:
+    # esas fallas llegarán, pero no pueden asignarse a ningún equipo de la lista.
+    dias = min(DIAS_RITMO, observado)
+    total = ((edad <= dias).sum() + 3) / (dias + 3 * observado / len(edad))
+    primera = np.full(n, -np.inf)
+    np.maximum.at(primera, codigo, edad)
+    nuevos = 0.0
+    if lista_completa and observado >= 2 * dias:
+        nuevos = min((primera <= dias).sum() / max((edad <= dias).sum(), 1), 0.6)
+    return tasa * total * (1 - nuevos) / tasa.sum()
 
 
 def riesgo_equipos(df: pd.DataFrame, fecha_ref: pd.Timestamp, ventana_dias: int,
-                   desde: pd.Timestamp | None = None, min_weibull: int = 6, tope_parada_h: float | None = None,
-                   semilla: int = 42) -> pd.DataFrame:
-    """Riesgo de cada equipo en la ventana, dado el tiempo que lleva sin fallar.
+                   inicios: dict[str, pd.Timestamp] | None = None, tope_parada_h: float | None = None,
+                   lista_completa: bool = True) -> pd.DataFrame:
+    """Riesgo de cada equipo en la ventana, con más peso a lo reciente y coherente con el pronóstico de la línea.
 
-    Prob. falla: probabilidad de al menos una falla. Fallas esperadas: número medio de fallas en la ventana.
-    Horas esperadas: fallas esperadas × horas de parada promedio por falla del equipo.
+    `lista_completa=False` cuando se eligieron equipos concretos: entonces no se descuenta la parte de fallas que
+    aportan equipos sin avisos previos.
+    Fallas esperadas = tasa × ventana. Prob. falla = 1 − exp(−fallas esperadas).
+    Horas esperadas = fallas esperadas × horas por falla del equipo, estabilizadas con la media de la línea
+    (equivalente a 10 fallas) para que una sola parada larga no domine el orden.
     """
-    desde = df["inicio"].min() if desde is None else desde
-    rng = np.random.default_rng(semilla)
-    filas = []
-    for equipo, g in df.groupby("equipo", sort=False):
-        n = len(g)
-        ultima, primera = g["inicio"].max(), g["inicio"].min()
-        t = max((fecha_ref - ultima) / pd.Timedelta(days=1), 0.0)
-        tbf = tiempos_entre_fallas(g["inicio"]) if n > 1 else np.array([])
-        modelo, prob, esperadas = None, None, None
-        if len(tbf) >= min_weibull:
-            with np.errstate(all="ignore"):
-                c, _, eta = stats.weibull_min.fit(tbf, floc=0)
-            if np.isfinite(c) and 0.2 <= c <= 10:
-                r_t = stats.weibull_min.sf(t, c, scale=eta)
-                prob = 1.0 if r_t < 1e-12 else 1 - stats.weibull_min.sf(t + ventana_dias, c, scale=eta) / r_t
-                esperadas = _fallas_esperadas_weibull(c, eta, t, ventana_dias, rng)
-                modelo = f"Weibull β={c:.2f}"
-        if prob is None:
-            periodo = max((fecha_ref - min(desde, primera)) / pd.Timedelta(days=1), ventana_dias)
-            tasa = n / periodo
-            prob = 1 - np.exp(-tasa * ventana_dias)
-            esperadas = tasa * ventana_dias
-            modelo = "Exponencial"
-        dur = g["duracion_h"].clip(lower=0).dropna()
-        if tope_parada_h is not None:
-            dur = dur[dur <= tope_parada_h]
-        mttr = float(dur.mean()) if len(dur) else 0.0
-        filas.append({
-            "Equipo": equipo,
-            "Proceso": ", ".join(sorted(g["Proceso"].unique())),
-            "Fallas": n,
-            "MTBF (d)": float(tbf.mean()) if len(tbf) else np.nan,
-            "MTTR (h)": mttr,
-            "Horas parada": float(g["duracion_h"].clip(lower=0).sum()),
-            "Última falla": ultima,
-            "Días sin falla": t,
-            "Modelo": modelo,
-            "Prob. falla": float(prob),
-            "Fallas esperadas": float(esperadas),
-            "Horas esperadas": float(esperadas) * mttr,
-            "Causa principal": g["causa"].mode().iat[0],
-        })
-    out = pd.DataFrame(filas)
-    if out.empty:
-        return out
+    partes = []
+    for proceso, u in df.groupby("Proceso", sort=False):
+        inicio = (inicios or {}).get(proceso, u["inicio"].min())
+        observado = max((fecha_ref - inicio) / pd.Timedelta(days=1), 1.0)
+        edad = ((fecha_ref - u["inicio"]) / pd.Timedelta(days=1)).clip(lower=0).to_numpy(dtype=float)
+        codigo, nombres = pd.factorize(u["equipo"])
+        n = len(nombres)
+        dur = u["duracion_h"].clip(lower=0).to_numpy(dtype=float)
+        valida = np.isfinite(dur) & (dur <= (np.inf if tope_parada_h is None else tope_parada_h))
+        suma = np.bincount(codigo, weights=np.where(valida, dur, 0), minlength=n)
+        cuenta = np.bincount(codigo, weights=valida.astype(float), minlength=n)
+        media_linea = suma.sum() / max(cuenta.sum(), 1)
+        esperadas = _tasa_equipos(edad, codigo, n, observado, lista_completa) * ventana_dias
+        por_falla = (suma + 10 * media_linea) / (cuenta + 10)
+        g = u.groupby("equipo")
+        ultima = g["inicio"].max().reindex(nombres)
+        fallas = np.bincount(codigo, minlength=n)
+        lapso = (ultima - g["inicio"].min().reindex(nombres)) / pd.Timedelta(days=1)
+        partes.append(pd.DataFrame({
+            "Equipo": np.asarray(nombres, dtype=object), "Proceso": proceso, "Fallas": fallas,
+            "Fallas 12 m": np.bincount(codigo, weights=(edad <= 365).astype(float), minlength=n).astype(int),
+            "MTBF (d)": np.where(fallas > 1, lapso.to_numpy() / np.maximum(fallas - 1, 1), np.nan),
+            "MTTR (h)": suma / np.maximum(cuenta, 1),
+            "Horas parada": np.bincount(codigo, weights=np.nan_to_num(dur), minlength=n),
+            "Última falla": ultima.to_numpy(),
+            "Días sin falla": ((fecha_ref - ultima) / pd.Timedelta(days=1)).to_numpy(),
+            "Prob. falla": 1 - np.exp(-esperadas), "Fallas esperadas": esperadas,
+            "Horas esperadas": esperadas * por_falla,
+            "Causa principal": g["causa"].agg(lambda x: x.mode().iat[0]).reindex(nombres).to_numpy(),
+        }))
+    if not partes:
+        return pd.DataFrame()
+    out = pd.concat(partes, ignore_index=True)
     return out.sort_values(["Horas esperadas", "Prob. falla"], ascending=False).reset_index(drop=True)
+
+
+def cambios_equipos(df: pd.DataFrame, corte: pd.Timestamp, meses: int = 12, minimo: int = 5,
+                    inicio_obs: pd.Timestamp | None = None) -> pd.DataFrame:
+    """Equipos cuya cantidad de fallas cambió entre los últimos `meses` y los `meses` anteriores.
+
+    Para que una ráfaga del mismo día no cuente como cambio, se comparan días con falla. El valor p es el de la
+    prueba binomial exacta (dos períodos iguales) y se corrige por revisar muchos equipos a la vez (Benjamini-Hochberg).
+    """
+    medio, inicio = corte - pd.DateOffset(months=meses), corte - pd.DateOffset(months=2 * meses)
+    u = df[df["inicio"] > inicio]
+    if u.empty or (inicio_obs is not None and inicio_obs > inicio + pd.Timedelta(days=20)):
+        return pd.DataFrame()
+    reciente = u["inicio"] > medio
+    t = pd.DataFrame({
+        "Antes": u[~reciente].groupby("equipo").size(), "Ahora": u[reciente].groupby("equipo").size(),
+        "d0": u[~reciente].groupby("equipo")["inicio"].agg(lambda x: x.dt.normalize().nunique()),
+        "d1": u[reciente].groupby("equipo")["inicio"].agg(lambda x: x.dt.normalize().nunique()),
+        "Horas antes": u[~reciente].groupby("equipo")["duracion_h"].sum(),
+        "Horas ahora": u[reciente].groupby("equipo")["duracion_h"].sum(),
+    }).fillna(0)
+    t = t[t["d0"] + t["d1"] >= minimo]
+    if t.empty:
+        return pd.DataFrame()
+    w1, w0 = (corte - medio).days, (medio - inicio).days
+    p = np.array([stats.binomtest(int(b), int(a + b), w1 / (w1 + w0)).pvalue for a, b in zip(t["d0"], t["d1"])])
+    orden = np.argsort(p)
+    q = np.empty(len(p))
+    q[orden] = np.minimum.accumulate((p[orden] * len(p) / np.arange(1, len(p) + 1))[::-1])[::-1]
+    t["Cambio"] = t["Ahora"] - t["Antes"]
+    t["Señal"] = np.where(q < 0.10, "Clara", np.where(p < 0.10, "Por confirmar", "Variación normal"))
+    t[["Antes", "Ahora", "Cambio"]] = t[["Antes", "Ahora", "Cambio"]].astype(int)
+    t.index.name = "Equipo"
+    return t.drop(columns=["d0", "d1"]).reset_index().sort_values("Cambio", ascending=False, ignore_index=True)
+
+
+def movil_12m(mensual: pd.DataFrame) -> pd.DataFrame:
+    """Fallas y horas acumuladas en ventanas móviles de 12 meses completos."""
+    return mensual.loc[~mensual["parcial"], ["fallas", "horas"]].rolling(12).sum().dropna()
