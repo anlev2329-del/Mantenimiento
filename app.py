@@ -63,6 +63,7 @@ st.markdown(
     """
     <style>
     /* ---------- Estructura y cromo ---------- */
+    html {font-size: 14px !important;}   /* misma escala en la versión local y en la web */
     .block-container {padding-top: 1rem; padding-bottom: 4rem; max-width: 1440px;}
     [data-testid="stAppDeployButton"], [data-testid="stMainMenu"], #MainMenu,
     [data-testid="stDecoration"], [data-testid="stStatusWidget"] {display: none !important;}
@@ -118,11 +119,15 @@ st.markdown(
     .stMain [data-testid="stMetric"] > div {padding: 0;}
     [data-testid="stMetricLabel"] p {font-size: .8rem; font-weight: 600; color: #556b82; letter-spacing: .02em;}
     [data-testid="stMetricValue"] {font-variant-numeric: tabular-nums; font-size: 1.85rem; font-weight: 600; color: #1d2d3e;}
-    [data-testid="stMetricDelta"] {font-size: .78rem;}
+    [data-testid="stMetricDelta"] {font-size: .78rem; background: transparent !important; padding: 0 !important; color: #556b82 !important;}
     [data-testid="stMetricChart"] path[fill="#6B7280"] {fill: #0a6ed1; opacity: .85;}
     [data-testid="stMetricChart"] path[stroke="#6B7280"]:not([fill="transparent"]) {stroke: #0a6ed1; stroke-width: 1.6;}
     [data-testid="stMetricChart"] path[fill="transparent"][stroke="#6B7280"] {stroke: transparent;}
-    [data-testid="stMetricChart"] path[fill="#F5F4F2"] {fill: rgba(10,110,209,.12);}
+    [data-testid="stMetricChart"] path[fill="#a3a8b8"] {fill: #0a6ed1; opacity: .85;}
+    [data-testid="stMetricChart"] path[stroke="#a3a8b8"]:not([fill="transparent"]) {stroke: #0a6ed1; stroke-width: 1.6;}
+    [data-testid="stMetricChart"] path[fill="transparent"][stroke="#a3a8b8"] {stroke: transparent;}
+    [data-testid="stMetricChart"] path[fill="#F5F4F2"],
+    [data-testid="stMetricChart"] path[fill="rgba(49, 51, 63, 0.1)"] {fill: rgba(10,110,209,.12);}
     [data-testid="stMetricChart"] svg {background-color: transparent !important;}
 
     /* ---------- Secciones ---------- */
@@ -163,7 +168,7 @@ st.markdown(
       .migas, .facetas div:nth-child(4) {display: none;}
       .facetas b {font-size: .8rem;}
       .cab-estado {font-size: .78rem; padding: 4px 10px;}
-      .cab-estado {margin-left: 0;}
+      .cab-estado {margin-left: 0; white-space: normal;}
       .facetas {margin: 0 -14px;}
       .facetas div {flex: 1 1 50%; box-sizing: border-box; border-right: none; border-bottom: 1px solid #e1e7ee;}
       .st-key-kpis [data-testid="stHorizontalBlock"], .st-key-kpis_ficha [data-testid="stHorizontalBlock"],
@@ -173,7 +178,6 @@ st.markdown(
       [data-testid="stMetric"] {padding: 11px 12px 4px !important;}
       [data-testid="stMetricValue"] {font-size: 1.3rem !important;}
       [data-testid="stMetricLabel"] p {font-size: .72rem !important;}
-      [data-testid="stMetric"] [data-testid="stVegaLiteChart"], [data-testid="stMetric"] .vega-embed {max-height: 34px; overflow: hidden;}
       .stTabs [role="tablist"] {flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none;
                                 -webkit-overflow-scrolling: touch;}
       .stTabs [role="tablist"]::-webkit-scrollbar {display: none;}
