@@ -319,6 +319,25 @@ def lectura_tipo(df: pd.DataFrame, causa: str, corte: pd.Timestamp, periodo: str
             f"más anotada en SAP, **{tipo(raiz.index[0]).lower()}** ({num(raiz.iloc[0])}, {pct(raiz.iloc[0] / n)}).")
 
 
+def lectura_abc(t: pd.DataFrame, nombre: str) -> str:
+    """Cómo se reparten equipos y horas entre las clases. `t`: un equipo por fila con Clase, Origen, Horas y Fallas."""
+    a, horas = t[t["Clase"] == "A"], t["Horas"].sum()
+    if a.empty:
+        texto = f"En {nombre}, ningún equipo con avisos es clase A."
+    else:
+        varios = len(a) != 1
+        texto = f"En {nombre}, **{num(len(a))} equipo{'s' if varios else ''}** {'son' if varios else 'es'} **clase A**"
+        texto += f" y suma{'n' if varios else ''} el **{pct(a['Horas'].sum() / horas)}** de las horas de parada de los últimos 12 meses." if horas > 0 else "."
+        mayores = a[a["Horas"] > 0].nlargest(3, "Horas")
+        if len(mayores) and varios:
+            texto += " Los de más horas: " + ", ".join(f"**{equipo(r['Equipo'])}** ({num(r['Horas'], 1)} h)" for _, r in mayores.iterrows()) + "."
+    fuera = int((t["Origen"] != "Matriz").sum())
+    if fuera:
+        texto += (f" De los {num(len(t))} equipos, {num(fuera)} no está{'n' if fuera != 1 else ''} en la matriz por su código: se califica{'n' if fuera != 1 else ''} "
+                  "con los niveles de su ubicación técnica o de su línea.")
+    return texto
+
+
 def promedio(x: float) -> str:
     """Promedio con un decimal; con dos si está casi en un entero: «3,97» deja claro que 4 lo supera, «4,0» no."""
     return num(x, 2 if 0 < abs(x - round(x)) < 0.05 else 1)

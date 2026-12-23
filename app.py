@@ -204,6 +204,8 @@ st.markdown(
     .cuad .v {font-size: 1.05rem; font-weight: 600; color: #1d2d3e; margin-top: 8px;}
     .cuad .d {font-size: .8rem; color: #556b82; margin-top: 2px;}
     @media (max-width: 900px) {.cuad {grid-template-columns: 1fr 1fr; gap: 8px;} .cuad > div {padding: 10px 12px;}}
+    .cuad.tres {grid-template-columns: repeat(3, 1fr);}
+    @media (max-width: 640px) {.cuad.tres {grid-template-columns: 1fr;}}
     .qr {background: #fff; border-radius: 6px; padding: 8px; text-align: center; margin-bottom: 8px;}
     .qr svg {display: block; width: 100%; max-width: 190px; height: auto; margin: 0 auto;}
     /* ---------- Celular ---------- */
@@ -452,6 +454,12 @@ def cargar(contenido: bytes) -> pd.DataFrame:
     return mf.cargar_fallas(io.BytesIO(contenido))
 
 
+@st.cache_data(show_spinner=False)
+def clases_abc(df: pd.DataFrame, corte: pd.Timestamp) -> pd.DataFrame:
+    tablas = [pd.read_csv(Path(__file__).with_name(f"{n}_abc.csv"), dtype=str) for n in ("criticidad", "ubicaciones", "costos")]
+    return mf.clasificar_abc(df, corte, *tablas)
+
+
 @st.cache_data(show_spinner="Simulando miles de escenarios posibles…", max_entries=64)
 def analizar(df: pd.DataFrame, corte: pd.Timestamp, cfg: dict, inicio_obs: pd.Timestamp, n_lineas: int) -> mf.Analisis:
     return mf.analizar_unidad(df, corte, mf.ConfigSim(**cfg), inicio_obs, n_lineas)
@@ -649,6 +657,8 @@ u12 = an.ult12
 _dur_pos = unidad["duracion_h"][unidad["duracion_h"] > 0]
 tope_parada = None if pct_parada >= 100 or _dur_pos.empty else float(np.percentile(_dur_pos, pct_parada))
 rq = riesgo(unidad, CORTE, ventana, INICIOS, tope_parada, not equipos)
+# La clase usa todos los avisos del equipo: no cambia con los filtros ni interviene en la simulación.
+rq = rq.merge(clases_abc(datos, CORTE)[["Proceso", "Equipo", "Clase", "Regla", "Origen", "S", "Q", "W", "D", "F", "M"]], on=["Proceso", "Equipo"], how="left")
 
 # ── Encabezado y resumen ejecutivo ─────────────────────────────────────────
 
@@ -981,6 +991,12 @@ def ficha_equipo(eq: str) -> None:
         f"**{hist_eq['inicio'].iloc[-1]:%d/%m/%Y}** (hace {num(f['Días sin falla'])} día{'s' if round(f['Días sin falla']) != 1 else ''}). Con su ritmo de fallas, dando más "
         f"peso a lo reciente, la probabilidad de que falle en los próximos {ventana} días es **{pct(f['Prob. falla'])}**; en "
         f"promedio se esperan **{_f(f['Fallas esperadas'], 2)} fallas** y **{_f(f['Horas esperadas'], 1, ' h')}** de parada.")
+    niveles = " · ".join(f"{n} {f[k].lower()}" for k, n in (("S", "seguridad"), ("Q", "calidad"), ("W", "funcionamiento"), ("D", "producción"),
+                                                            ("F", "frecuencia"), ("M", "mantenibilidad")) if pd.notna(f[k]))
+    if f["Regla"]:
+        de = {"Ubicación": " Seguridad, calidad y funcionamiento se toman de los equipos evaluados en su ubicación técnica, porque su código no está en la matriz.",
+              "Línea": " Seguridad, calidad y funcionamiento se toman de los equipos evaluados de su línea, porque ni su código ni su ubicación están en la matriz."}
+        st.markdown(f"**Clase {f['Clase']}** (regla {f['Regla']}: {mf.REGLAS_ABC[f['Regla']].replace('D, F y M', 'producción, frecuencia y mantenibilidad').lower()}). Niveles: {niveles}.{de.get(f['Origen'], '')}")
     fig = go.Figure()
     principales = hist_eq["causa"].value_counts().index[:4].tolist()
     grupo = hist_eq["causa"].where(hist_eq["causa"].isin(principales), "Otros")
@@ -1143,6 +1159,8 @@ def grafico_cuadrantes(t: pd.DataFrame, mp: float, mh: float, titulo: str, sub: 
     return fig
 
 
+COLOR_ABC = {"A": NAVY, "B": AZUL, "C": "#8fb8e6"}
+
 # Qué representa cada punto: columna → (opción del selector, (singular, plural, artículo), cómo se escribe el nombre)
 VISTAS_CUAD = {
     "detalle_causa": ("Causa", ("causa", "causas", "Las"), nv.tipo),
@@ -1256,7 +1274,7 @@ alcance = abs(hash((proceso, tuple(causas), tuple(equipos), horizonte, str(desde
 
 # Los valores escritos en una pestaña se conservan aunque esa pestaña no esté abierta.
 PERSISTENTES = ("meta_mes_", "presupuesto_", "meta_total_", "plan_", "umbral_", "mes_exp_", "secciones_pdf",
-                "autor_pdf", "notas_pdf", "formato_inf", "per_causas", "per_cuad", "por_cuad", "ver_cuad", "medir", "ver_val", "ver_pron")
+                "autor_pdf", "notas_pdf", "formato_inf", "per_causas", "per_cuad", "por_cuad", "ver_cuad", "ver_clase", "medir", "ver_val", "ver_pron")
 for clave in list(st.session_state):
     if str(clave).startswith(PERSISTENTES):
         st.session_state[clave] = st.session_state[clave]
@@ -1433,13 +1451,44 @@ if t_equipos.open:
             g2.info("No hay avisos suficientes para comparar un año con otro.")
         conclusion("info", nv.lectura_cambios(ce))
 
+        seccion("Criticidad ABC de los equipos", "Reglas de la Matriz ABC 2026 aplicadas a los avisos de los últimos 12 meses")
+        doce = unidad[(CORTE - unidad["inicio"]) <= pd.Timedelta(days=365)]
+        doce = doce.assign(h=doce["duracion_h"].clip(lower=0)).groupby(["Proceso", "equipo"])["h"].agg(["size", "sum"])
+        ta = rq[["Proceso", "Equipo", "Clase", "Origen", "Horas esperadas"]].merge(
+            doce.rename(columns={"size": "Fallas", "sum": "Horas"}).reset_index(names=["Proceso", "Equipo"]), on=["Proceso", "Equipo"], how="left").fillna({"Fallas": 0, "Horas": 0})
+        conclusion("info", nv.lectura_abc(ta, "la planta" if proceso == PLANTA else proceso if not (causas or equipos) else f"la selección de {proceso}"))
+        tarjetas = ""
+        for c_, color in COLOR_ABC.items():
+            g = ta[ta["Clase"] == c_]
+            tarjetas += (f"<div><div class='q'><i style='background:{color}'></i>Clase {c_}</div>"
+                         f"<div class='v'>{num(len(g))} equipo{'s' if len(g) != 1 else ''}</div>"
+                         f"<div class='d'>{num(g['Fallas'].sum())} fallas · {num(g['Horas'].sum(), 1)} h en 12 meses</div>"
+                         f"<div class='d'>{num(g['Horas esperadas'].sum(), 1)} h esperadas en {ventana} días</div></div>")
+        st.markdown(f"<div class='cuad tres'>{tarjetas}</div>", unsafe_allow_html=True)
+        with st.expander("Cómo se asigna la clase", icon=":material/help:"):
+            st.markdown(
+                "- **De la matriz**: seguridad (S), calidad (Q) y funcionamiento (W), tal como están evaluados en ella.\n"
+                "- **Equipos que no están en la matriz**: S, Q y W son los niveles más frecuentes entre los equipos evaluados de su ubicación técnica; "
+                "si esa ubicación no tiene ninguno, los de su línea. La ficha del equipo indica cuál se usó.\n"
+                "- **De los avisos de SAP, últimos 12 meses**: impacto en producción (D: alto desde 6,8 h de parada, medio desde 2,8 h) "
+                "y frecuencia (F: alta desde 3 fallas, media con 1 o 2).\n"
+                "- **Mantenibilidad** (M): alta desde 3,7 h por falla o 3,3 millones de COP por aviso; media desde 1,9 h o 1,3 millones. "
+                "El costo sale de la hoja Costos de la matriz; sin costo registrado, cuentan solo las horas.\n"
+                "- **Clase A**: S alta; o Q alta; o W alto o medio con D, F y M altos a la vez.\n"
+                "- **Clase B**: W alto o medio sin los tres altos; o W bajo con los tres altos. **Clase C**: los demás.\n"
+                "- Los umbrales son los de la hoja 08_Umbrales_2026, que la matriz marca como propuestos.\n"
+                "- La clase no modifica el pronóstico ni las probabilidades.")
+
         seccion("Todos los equipos", "Marque la casilla de una fila, o elija el equipo en la lista, para abrir su ficha")
         b1, b2 = st.columns([1, 1.3])
         filtro = b1.text_input("Buscar equipo", placeholder="Ej.: SOLDADOR, BOMBA, MOTOR…", key="buscar")
         b2.selectbox("Abrir la ficha de un equipo", opciones_eq, key="ficha_eq", on_change=_desde_selector_equipo,
                      placeholder="Elija un equipo")
+        ver_clase = st.pills("Clase ABC", list(COLOR_ABC), key=inicial("ver_clase", None),
+                             format_func=lambda c: f"Clase {c}", label_visibility="collapsed")
         vista = rq[rq["Equipo"].str.contains(filtro, case=False, regex=False)] if filtro else rq
-        vista = vista[["Equipo", "Prob. falla", "Fallas esperadas", "Horas esperadas", "Fallas 12 m", "Fallas", "Días sin falla",
+        vista = vista[vista["Clase"] == ver_clase] if ver_clase else vista
+        vista = vista[["Equipo", "Clase", "Prob. falla", "Fallas esperadas", "Horas esperadas", "Fallas 12 m", "Fallas", "Días sin falla",
                        "MTTR (h)", "Horas parada", "Causa principal", "Última falla"]].reset_index(drop=True)
         st.session_state["_lista_eq"] = vista["Equipo"].tolist()
         st.dataframe(vista.assign(**{"Prob. falla": vista["Prob. falla"] * 100}).round(2), hide_index=True, width="stretch", height=400, key="tabla_eq", on_select=_desde_tabla,
@@ -1450,6 +1499,7 @@ if t_equipos.open:
                                                               help="Número medio de fallas en la ventana; puede ser mayor que 1."),
             "Horas esperadas": st.column_config.NumberColumn("Horas esperadas", format="localized",
                                                              help="Fallas esperadas × horas de parada por falla del equipo."),
+            "Clase": st.column_config.TextColumn("Clase ABC"),
             "Fallas 12 m": st.column_config.NumberColumn("Fallas en 12 meses"),
             "Fallas": st.column_config.NumberColumn("Fallas en el historial"),
             "Días sin falla": st.column_config.NumberColumn(format="%.0f", help="Días desde su última falla."),

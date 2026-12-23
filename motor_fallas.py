@@ -5,6 +5,8 @@ import datetime as dt
 import unicodedata
 from dataclasses import dataclass, replace
 
+import re
+
 import numpy as np
 import pandas as pd
 from scipy import stats
@@ -575,6 +577,95 @@ def cuadrantes(df: pd.DataFrame, corte: pd.Timestamp, por: str, dias: float | No
     t["Horas por parada"] = t["Horas"] / t["Paradas"]
     t["Cuadrante"] = np.select([mas_p & mas_h, ~mas_p & mas_h, mas_p & ~mas_h], CUADRANTES[:3], CUADRANTES[3])
     return t.sort_values(["Horas", "Paradas"], ascending=False, ignore_index=True), mp, mh
+
+
+# Hoja 08_Umbrales_2026 de la Matriz ABC: (Alto desde, Medio desde). D: horas de parada; F: fallas; M: horas por falla.
+UMBRALES_ABC = {"D": (6.76666666666667, 2.83333333333333), "F": (3.0, 1.0), "M": (3.668981481481484, 1.8555555555555565)}
+REGLAS_ABC = {
+    "R1": "Seguridad alta", "R2": "Calidad alta",
+    "R3": "Funcionamiento alto o medio, con D, F y M altos", "R4": "Funcionamiento alto o medio, sin los tres altos",
+    "R5": "Funcionamiento bajo, con D, F y M altos", "R6": "Funcionamiento bajo, sin los tres altos",
+}
+
+
+def regla_abc(s: str, q: str, w: str, d: str, f: str, m: str) -> tuple[str, str]:
+    """Árbol de la matriz ABC: S > Q > W > (D, F y M altos a la vez). Devuelve (clase, regla)."""
+    if s == "Alto":
+        return "A", "R1"
+    if q == "Alto":
+        return "A", "R2"
+    tres = d == f == m == "Alto"
+    if w in ("Alto", "Medio"):
+        return ("A", "R3") if tres else ("B", "R4")
+    return ("B", "R5") if tres else ("C", "R6")
+
+
+def _nombre_ubicacion(texto: str) -> str:
+    return re.sub(r"\s+", " ", _sin_tildes(str(texto)).upper()).strip()
+
+
+def ubicacion_de(codigo, nombre, proceso: str, ubicaciones: pd.DataFrame) -> str | None:
+    """Ubicación técnica SAP de un equipo: por su código o, si no trae, por el nombre de la ubicación escrito en el aviso."""
+    codigo = "" if pd.isna(codigo) else str(codigo)
+    if f"-{proceso}" in codigo:
+        return codigo
+    r = ubicaciones[(ubicaciones["tipo"] == "equipo") & (ubicaciones["clave"] == codigo)]["ubicacion"]
+    if r.empty and pd.notna(nombre):
+        r = ubicaciones[(ubicaciones["tipo"] == "nombre") & (ubicaciones["clave"] == _nombre_ubicacion(nombre))]["ubicacion"]
+    r = [x.split("-") for x in r if x.split("-")[2:3] == [proceso]]
+    if not r:
+        return None
+    comun = []                                  # si el nombre se repite en varias ubicaciones, la parte que comparten
+    for partes in zip(*r):
+        if len(set(partes)) > 1:
+            break
+        comun.append(partes[0])
+    return "-".join(comun)
+
+
+def niveles_ubicacion(ubicacion: str | None, proceso: str, matriz: pd.DataFrame) -> tuple[str, str, str, str]:
+    """S, Q y W más frecuentes entre los equipos evaluados de la ubicación más cercana. Devuelve también de dónde salen."""
+    nodo = ubicacion.split("-") if ubicacion else []
+    while len(nodo) > 3:
+        clave = "-".join(nodo)
+        filas = matriz[(matriz["ubicacion"] == clave) | matriz["ubicacion"].str.startswith(clave + "-")]
+        if len(filas):
+            origen = "Ubicación"
+            break
+        nodo.pop()
+    else:
+        filas, origen = matriz[matriz["ubicacion"].str.split("-").str[2] == proceso], "Línea"
+    if filas.empty:
+        return "", "", "", ""
+    orden = {"Alto": 0, "Medio": 1, "Bajo": 2}      # en un empate, el nivel más exigente
+    moda = [min(filas[c].mode(), key=orden.get) for c in ("S", "Q", "W")]
+    return (*moda, origen)
+
+
+def clasificar_abc(df: pd.DataFrame, corte: pd.Timestamp, matriz: pd.DataFrame, ubicaciones: pd.DataFrame,
+                   costos: pd.DataFrame) -> pd.DataFrame:
+    """Clase ABC de cada equipo. D, F y M salen de los avisos de los últimos 12 meses (M, también del costo por aviso). S, Q y W, de la matriz; si el equipo no
+    está en ella, de los equipos evaluados en su ubicación técnica y, si no se conoce, de su línea. `Origen` dice cuál se usó."""
+    t = df.groupby(["Proceso", "equipo"])["Ubicacion_tecnica"].agg(lambda x: x.mode().iat[0] if x.notna().any() else None).reset_index()
+    t["codigo"] = t["equipo"].str.extract(r"\[([^\]]*)\]\s*$")[0].str.strip()
+    u = df[(corte - df["inicio"]) <= pd.Timedelta(days=365)]
+    g = u.assign(h=u["duracion_h"].clip(lower=0).fillna(0)).groupby(["Proceso", "equipo"])["h"].agg(["size", "sum"]).reset_index()
+    t = t.merge(g, on=["Proceso", "equipo"], how="left").fillna({"size": 0, "sum": 0.0})
+    valores = {"D": t["sum"], "F": t["size"], "M": t["sum"] / t["size"].clip(lower=1)}
+    for c, v in valores.items():
+        alto, medio = UMBRALES_ABC[c]
+        t[c] = np.select([v >= alto - 1e-9, v >= medio - 1e-9], ["Alto", "Medio"], "Bajo")
+    costo = t["codigo"].map(costos.set_index("codigo")["nivel"])       # M toma el nivel mayor entre horas y costo
+    t["M"] = np.select([(t["M"] == "Alto") | (costo == "Alto"), (t["M"] == "Medio") | (costo == "Medio")], ["Alto", "Medio"], "Bajo")
+    t = t.merge(matriz.drop_duplicates("codigo")[["codigo", "S", "Q", "W"]], on="codigo", how="left")
+    t["Origen"] = "Matriz"
+    for i in t.index[t[["S", "Q", "W"]].isna().any(axis=1)]:
+        f = t.loc[i]
+        t.loc[i, ["S", "Q", "W", "Origen"]] = niveles_ubicacion(
+            ubicacion_de(f["codigo"], f["Ubicacion_tecnica"], f["Proceso"], ubicaciones), f["Proceso"], matriz)
+    r = [regla_abc(*n) if n[0] else ("Sin evaluar", "") for n in t[["S", "Q", "W", "D", "F", "M"]].itertuples(index=False)]
+    t["Clase"], t["Regla"] = [a for a, _ in r], [b for _, b in r]
+    return t.rename(columns={"equipo": "Equipo", "size": "Fallas ABC", "sum": "Horas ABC"})
 
 
 def cambios_equipos(df: pd.DataFrame, corte: pd.Timestamp, meses: int = 12, minimo: int = 5,
