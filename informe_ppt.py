@@ -804,7 +804,7 @@ def _metodo(d: _Deck) -> None:
     s = d.hoja("Cómo se calcula y qué límites tiene", "De los avisos de SAP a un rango de resultados posibles",
                f"Método: {c['metodo']}. Ritmo de referencia: {c['base'].lower()}. MTBF = horas calendario / fallas. MTTR = horas de parada / fallas. "
                "Disponibilidad por fallas = 1 − horas de parada / horas calendario; no incluye paradas programadas y no equivale a la del OEE. "
-               "Riesgo por equipo: fallas esperadas = ritmo del equipo × días, con más peso a los avisos recientes; probabilidad = 1 − e^(−fallas esperadas).")
+               "Riesgo por equipo: fallas esperadas = ritmo del equipo × días, con más peso a los avisos recientes; probabilidad = E ÷ (1 + E), donde E son las fallas esperadas.")
     pasos = [("1. Datos", f"Cada aviso de SAP con parada es una falla: {num(c['an'].n_fallas)} en esta selección."),
              ("2. Ritmo", f"Cuántas fallas hubo en el período de referencia: {c['base'].lower()}."),
              ("3. Simulación", f"Se generan {num(c['n_sim'])} futuros posibles; cada falla toma la duración de una parada reciente."),

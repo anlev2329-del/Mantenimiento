@@ -494,7 +494,7 @@ def generar(c: dict, secciones: list[str]) -> bytes:
             f"falla se le asigna la duración de una parada reciente. Se repite {num(c['n_sim'])} veces ({c['metodo']}). Cada "
             f"escenario usa un ritmo algo distinto (variación típica de ±{pct(c['incertidumbre'])}).\n\n"
             "**Riesgo por equipo.** Fallas esperadas = ritmo del equipo × días de la ventana, con más peso a los avisos "
-            "recientes. Probabilidad de fallar = 1 − e^(−fallas esperadas).\n\n"
+            "recientes. Probabilidad de fallar = E ÷ (1 + E), donde E son las fallas esperadas.\n\n"
             "**Limitaciones.** Supone que la operación y el mantenimiento siguen de forma parecida al período de referencia. "
             "Solo cuenta los avisos de falla registrados en SAP.")
         pdf.titulo("Glosario")

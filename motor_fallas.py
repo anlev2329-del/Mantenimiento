@@ -118,6 +118,9 @@ def cargar_fallas(fuente) -> pd.DataFrame:
     df = df[df["inicio"].notna()].copy()
     df["duracion_h"] = pd.to_numeric(df["Duracion_de_parada (Horas)"], errors="coerce")
 
+    for c in ("Codigo_Activo", "Ubicacion_tecnica", "Codigo_Aviso"):              # opcionales en el archivo; la matriz ABC las consulta
+        if c not in df:
+            df[c] = pd.NA
     vacia = pd.Series(pd.NA, index=df.index, dtype="string")
     col = lambda nombre: _texto(df[nombre]) if nombre in df else vacia
     codigo = col("Codigo_Activo").fillna("s/c")
@@ -134,7 +137,30 @@ def cargar_fallas(fuente) -> pd.DataFrame:
     df["descripcion"] = col("Aviso_Descripcion").fillna("")
     df["aviso"] = col("Codigo_Aviso").str.replace(r"\.0$", "", regex=True).fillna("")
     df["zona"] = _unificar(col("Ubicacion_tecnica").fillna("Sin ubicación").str.upper())
+    if "Fecha_Fin_averia" in df and "Hora_Fin_averia" in df:                     # horas entre inicio y fin, para revisar la duración
+        fin = pd.to_datetime(df["Fecha_Fin_averia"], errors="coerce") + df["Hora_Fin_averia"].map(_hora_a_timedelta)
+        con_hora = df["Hora_Fin_averia"].notna() & (df["Hora_Inicio_averia"].notna() if "Hora_Inicio_averia" in df else False)
+        df["lapso_h"] = ((fin - df["inicio"]) / pd.Timedelta(hours=1)).where(con_hora)
+    else:
+        df["lapso_h"] = np.nan
+    # SAP repite el aviso en una fila por cada causa o síntoma anotado: es una sola falla y una sola parada.
+    clave = ["Proceso", "aviso", "equipo", "inicio"]
+    df["filas"] = df.groupby(clave)["aviso"].transform("size").where(df["aviso"] != "", 1)
+    df = df[(df["aviso"] == "") | ~df.duplicated(clave)]
     return df.sort_values("inicio").reset_index(drop=True)
+
+
+def revision_avisos(df: pd.DataFrame) -> dict[str, pd.DataFrame]:
+    """Avisos cuyos campos se contradicen o están incompletos, por motivo. No cambia ningún cálculo."""
+    h = df["duracion_h"].fillna(0)
+    casos = {
+        "La duración no coincide con el inicio y el fin (más de 1 h de diferencia)": (h > 0) & ((df["lapso_h"] - h).abs() > 1),
+        "Sin horas de parada": h <= 0,
+        "Mismo equipo y misma hora de inicio en dos avisos": df.duplicated(["Proceso", "equipo", "inicio"], keep=False) & ~df["equipo"].str.endswith("[No]"),
+        "Aviso en varias filas, con más de una causa o síntoma": df["filas"] > 1,
+        "Sin código de equipo": df["equipo"].str.endswith(("[No]", "[s/c]")),
+    }
+    return {k: df[m].sort_values("inicio", ascending=False) for k, m in casos.items() if m.any()}
 
 
 def tiempos_entre_fallas(inicios: pd.Series) -> np.ndarray:
@@ -520,6 +546,13 @@ def _tasa_equipos(edad: np.ndarray, codigo: np.ndarray, n: int, observado: float
     return tasa * total * (1 - nuevos) / tasa.sum()
 
 
+def prob_equipo(esperadas):
+    """Probabilidad de al menos una falla del equipo: x / (1 + x). Las fallas llegan agrupadas; con el supuesto de que son
+    independientes (1 − e^−x), las probabilidades altas quedaban por encima de lo ocurrido en fechas pasadas."""
+    x = np.asarray(esperadas, dtype=float)
+    return x / (1 + x)
+
+
 def riesgo_equipos(df: pd.DataFrame, fecha_ref: pd.Timestamp, ventana_dias: int,
                    inicios: dict[str, pd.Timestamp] | None = None, tope_parada_h: float | None = None,
                    lista_completa: bool = True) -> pd.DataFrame:
@@ -527,7 +560,7 @@ def riesgo_equipos(df: pd.DataFrame, fecha_ref: pd.Timestamp, ventana_dias: int,
 
     `lista_completa=False` cuando se eligieron equipos concretos: entonces no se descuenta la parte de fallas que
     aportan equipos sin avisos previos.
-    Fallas esperadas = tasa × ventana. Prob. falla = 1 − exp(−fallas esperadas).
+    Fallas esperadas = tasa × ventana. Prob. falla = `prob_equipo`.
     Horas esperadas = fallas esperadas × horas por falla del equipo, estabilizadas con la media de la línea
     (equivalente a 10 fallas) para que una sola parada larga no domine el orden.
     """
@@ -557,7 +590,7 @@ def riesgo_equipos(df: pd.DataFrame, fecha_ref: pd.Timestamp, ventana_dias: int,
             "Horas parada": np.bincount(codigo, weights=np.nan_to_num(dur), minlength=n),
             "Última falla": ultima.to_numpy(),
             "Días sin falla": ((fecha_ref - ultima) / pd.Timedelta(days=1)).to_numpy(),
-            "Prob. falla": 1 - np.exp(-esperadas), "Fallas esperadas": esperadas,
+            "Prob. falla": prob_equipo(esperadas), "Fallas esperadas": esperadas,
             "Horas esperadas": esperadas * por_falla,
             "Causa principal": g["causa"].agg(lambda x: x.mode().iat[0]).reindex(nombres).to_numpy(),
         }))
@@ -775,7 +808,7 @@ def validar_prioridades(df: pd.DataFrame, corte: pd.Timestamp, dias: int, inicio
     filas = []
     for c in pd.date_range(corte - pd.Timedelta(days=720), corte - pd.Timedelta(days=dias), periods=cortes):
         antes, luego = df[df["inicio"] <= c], df[(df["inicio"] > c) & (df["inicio"] <= c + pd.Timedelta(days=dias))]
-        antes = antes[antes["Proceso"].map(lambda p: (c - inicios[p]).days >= 365)]
+        antes = antes[antes["Proceso"].isin([p for p, i in inicios.items() if (c - i).days >= 365])]
         luego = luego[luego["Proceso"].isin(antes["Proceso"].unique())]
         if len(antes) < 20 or luego.empty:
             continue

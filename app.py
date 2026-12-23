@@ -1070,12 +1070,12 @@ def ficha_equipo(eq: str) -> None:
         f"**{hist_eq['inicio'].iloc[-1]:%d/%m/%Y}** (hace {num(f['Días sin falla'])} día{'s' if round(f['Días sin falla']) != 1 else ''}). Con su ritmo de fallas, dando más "
         f"peso a lo reciente, la probabilidad de que falle en los próximos {ventana} días es **{pct(f['Prob. falla'])}**; en "
         f"promedio se esperan **{_f(f['Fallas esperadas'], 2)} fallas** y **{_f(f['Horas esperadas'], 1, ' h')}** de parada.")
-    niveles = " · ".join(f"{n} {f[k].lower()}" for k, n in (("S", "seguridad"), ("Q", "calidad"), ("W", "funcionamiento"), ("D", "producción"),
+    niveles = " · ".join(f"{n} {f[k].lower()}" for k, n in (("S", "seguridad"), ("Q", "calidad"), ("W", "funcionamiento"), ("D", "operación"),
                                                             ("F", "frecuencia"), ("M", "mantenibilidad")) if pd.notna(f[k]))
     if f["Regla"]:
         de = {"Ubicación": " Seguridad, calidad y funcionamiento se toman de los equipos evaluados en su ubicación técnica, porque su código no está en la matriz.",
               "Línea": " Seguridad, calidad y funcionamiento se toman de los equipos evaluados de su línea, porque ni su código ni su ubicación están en la matriz."}
-        st.markdown(f"**Clase {f['Clase']}** (regla {f['Regla']}: {mf.REGLAS_ABC[f['Regla']].replace('D, F y M', 'producción, frecuencia y mantenibilidad').lower()}). Niveles: {niveles}.{de.get(f['Origen'], '')}")
+        st.markdown(f"**Clase {f['Clase']}** (regla {f['Regla']}: {mf.REGLAS_ABC[f['Regla']].replace('D, F y M', 'operación, frecuencia y mantenibilidad').lower()}). Niveles: {niveles}.{de.get(f['Origen'], '')}")
     fig = go.Figure()
     principales = hist_eq["causa"].value_counts().index[:4].tolist()
     grupo = hist_eq["causa"].where(hist_eq["causa"].isin(principales), "Otros")
@@ -2169,6 +2169,22 @@ if t_avisos.open:
             st.dataframe(ver, hide_index=True, width="stretch", height=min(36 * (n_l + 1) + 2, 420), column_config={
                 "Fecha": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm"), "Horas": st.column_config.NumberColumn(format="%.1f")})
 
+        casos_r = mf.revision_avisos(unidad)
+        if casos_r:
+            seccion("Avisos por revisar en SAP", "Datos incompletos o que se contradicen en todo el historial elegido. Se usan como están escritos")
+            rev = {f"{k}: {num(len(v))}": v for k, v in casos_r.items()}
+            motivo = st.selectbox("Motivo", list(rev), key="motivo_rev", label_visibility="collapsed")
+            r_ = rev[motivo]
+            vista_r = pd.DataFrame({"Aviso": r_["aviso"], "Línea": r_["Proceso"], "Inicio": r_["inicio"], "Duración en SAP (h)": r_["duracion_h"], "Entre inicio y fin (h)": r_["lapso_h"],
+                                    "Equipo": r_["equipo"].map(nv.legible), "Zona": r_["zona"].map(nv.tipo), "Qué se reportó": r_["descripcion"], "Filas": r_["filas"]})
+            if motivo.startswith("Aviso en varias"):
+                st.caption("Cada uno se cuenta como una sola falla, con la primera causa que trae el archivo.")
+            else:
+                vista_r = vista_r.drop(columns="Filas")
+            st.dataframe(vista_r, hide_index=True, width="stretch", height=min(36 * (len(r_) + 1) + 2, 340), column_config={
+                "Inicio": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm"), "Duración en SAP (h)": st.column_config.NumberColumn(format="%.1f"),
+                "Entre inicio y fin (h)": st.column_config.NumberColumn(format="%.1f")})
+
 # 8. Metas y plan
 if t_metas.open:
     with t_metas:
@@ -2563,7 +2579,7 @@ if t_inf.open:
         with st.container(key="metodo_txt"):
             st.markdown(f"""
 #### Cómo se calcula
-1. **Datos.** Cada aviso de SAP con parada es una falla. {"Se usan todas las duraciones registradas." if pct_parada >= 100 else f"Se descartan los avisos con duración por encima del percentil P{pct_parada:g}."}
+1. **Datos.** Cada aviso de SAP con parada es una falla; si el aviso viene en varias filas, una por causa, se cuenta una vez. {"Se usan todas las duraciones registradas." if pct_parada >= 100 else f"Se descartan los avisos con duración por encima del percentil P{pct_parada:g}."}
 2. **Ritmo de fallas.** Se cuenta cuántas fallas hubo en el período de referencia ({mf.BASES[base_ritmo].lower()}).
    Con pocas fallas recientes, el ritmo se apoya en parte en todo el historial.
 3. **Patrón entre fallas.** Se ajustan cuatro modelos (Weibull, Gamma, Lognormal, Exponencial) al tiempo entre una falla y la
@@ -2572,7 +2588,7 @@ if t_inf.open:
 5. **Incertidumbre.** El ritmo de un año no se repite exacto al siguiente. Cada uno de los {num(n_sim)} escenarios usa un ritmo
    algo distinto (variación típica de ±{pct(incertidumbre)}).
 6. **Riesgo por equipo.** Fallas esperadas = ritmo del equipo × días de la ventana; un aviso de hace 6 meses pesa la mitad
-   que uno de hoy. Probabilidad de fallar = 1 − e^(−fallas esperadas). Horas esperadas = fallas esperadas × horas por falla.
+   que uno de hoy. Probabilidad de fallar = E ÷ (1 + E), donde E son las fallas esperadas; tiene en cuenta que las fallas llegan agrupadas. Horas esperadas = fallas esperadas × horas por falla.
 7. **Indicadores.** MTBF = horas calendario / número de fallas. MTTR = horas de parada / número de fallas. Disponibilidad por
    fallas = 1 − horas de parada / horas calendario.
 
