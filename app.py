@@ -1111,17 +1111,29 @@ def ficha_equipo(eq: str) -> None:
 COLOR_CUAD = dict(zip(mf.CUADRANTES, (AZUL, AMBAR, TEAL, "#9aa9b8")))
 
 
+def _corto(t: str, largo: int) -> str:
+    return t if len(t) <= largo else t[:largo - 1].rstrip() + "…"
+
+
+def _codigo_equipo(nombre: str) -> str:
+    """Código SAP que va entre corchetes al final del nombre; vacío si el aviso no lo trae."""
+    m = re.search(r"\[([^\]]+)\]\s*$", nombre)
+    return m.group(1) if m and m.group(1) not in ("No", "s/c") else ""
+
+
 def _rotulos(px: np.ndarray, py: np.ndarray, nombres: list[str], radio: float, letra: float, ancho: float, alto: float,
-             tope: int, orden: np.ndarray, raya_x: float, raya_y: float) -> list[tuple[int, str]]:
+             tope: int, orden: np.ndarray, raya_x: float, raya_y: float, segundas: list[list[str]] | None = None) -> list[tuple[int, str, str]]:
     """Elige qué puntos llevan nombre y a qué lado, sin que un texto pise otro texto, otro punto ni las líneas de promedio.
 
-    Coordenadas en píxeles; `orden` son los puntos candidatos, del más al menos importante.
+    Coordenadas en píxeles; `orden` son los puntos candidatos, del más al menos importante. `segundas`: opciones de segundo
+    renglón, de la más larga a la más corta; se omite si ninguna cabe. Devuelve (punto, lado, segundo renglón).
     """
     ocupado: list[tuple[float, float, float, float]] = []
     salida = []
     for i in orden:
-        w, h = len(nombres[i]) * letra * .57 + 4, letra * 1.35
-        for lado in ("derecha", "izquierda", "arriba", "abajo"):
+        for seg, lado in ((c, l_) for c in [*dict.fromkeys(filter(None, segundas[i] if segundas else [])), ""] for l_ in ("derecha", "izquierda", "arriba", "abajo")):
+            w = max(len(nombres[i]), .9 * len(seg)) * letra * .57 + 4
+            h = letra * (2.75 if seg else 1.35)
             x0 = {"derecha": px[i] + radio + 3, "izquierda": px[i] - radio - 3 - w}.get(lado, px[i] - w / 2)
             y0 = {"arriba": py[i] + radio + 2, "abajo": py[i] - radio - 2 - h}.get(lado, py[i] - h / 2)
             caja = (x0, y0, x0 + w, y0 + h)
@@ -1136,7 +1148,7 @@ def _rotulos(px: np.ndarray, py: np.ndarray, nombres: list[str], radio: float, l
             if dentro.any():
                 continue
             ocupado.append(caja)
-            salida.append((i, lado))
+            salida.append((i, lado, seg))
             break
         if len(salida) >= tope:
             break
@@ -1174,10 +1186,10 @@ def _lados(puntos: list[tuple[float, float, float]], anchos: list[float], alto_t
     return min(soluciones, key=lambda r: r[0])[1]
 
 
-def grafico_cuadrantes(t: pd.DataFrame, mp: float, mh: float, titulo: str, sub: str, rotulo) -> go.Figure:
+def grafico_cuadrantes(t: pd.DataFrame, mp: float, mh: float, titulo: str, sub: str, rotulo, por: str) -> go.Figure:
     """Cada punto es una causa, un tipo de falla o un equipo: paradas (horizontal) y horas (vertical), en escala logarítmica con cifras reales en los ejes."""
-    alto = 560
-    ancho_px, alto_px = (300, 370) if MOVIL else (940, 440)
+    alto = 560 if MOVIL else 700
+    ancho_px, alto_px = (300, 370) if MOVIL else (940, 575)
     radio, letra = (4.5, 9.5) if MOVIL else (6.5, 11.5)
     piso = max(min(t.loc[t["Horas"] > 0, "Horas"].min() if (t["Horas"] > 0).any() else .1, mh / 3), .05)
     ly = np.log10(t["Horas"].clip(lower=piso).to_numpy(float))
@@ -1200,14 +1212,26 @@ def grafico_cuadrantes(t: pd.DataFrame, mp: float, mh: float, titulo: str, sub: 
                     break
             puestos.append((d, ly[k]))
             x[k] = v + d
+    if por == "equipo":
+        detalle = [_codigo_equipo(n) or "Sin código en SAP" for n in t["Nombre"]]
+        segundas = [[_codigo_equipo(n)] for n in t["Nombre"]]
+    else:
+        detalle = ["Equipos con más horas:" + "".join(f"<br>  {_corto(nv.equipo(e), 40)}{f' [{_codigo_equipo(e)}]' if _codigo_equipo(e) else ''}: {num(h, 1)} h, {num(n)} parada{'s' if n != 1 else ''}"
+                                                       for e, n, h in p) for p in t["Principales"]]
+        segundas = []
+        for p in t["Principales"]:
+            n_, c_ = nv.equipo(p[0][0]), _codigo_equipo(p[0][0])
+            c_ = c_ if len(c_) <= 10 else ""                                    # las rutas largas de SAP solo salen al pasar el cursor y en la tabla
+            segundas.append([f"{_corto(n_, k)} {c_}".strip() for k in (30, 18)] + [c_ or _corto(n_, 12)])
     fig = go.Figure(go.Scatter(
         x=10 ** x, y=10 ** ly, mode="markers", showlegend=False, cliponaxis=False,
         marker=dict(size=2 * radio, color=[COLOR_CUAD[q] for q in t["Cuadrante"]], opacity=.9, line=dict(color=FONDO, width=1.5)),
         customdata=np.stack([t["Nombre"].map(rotulo), t["Paradas"], t["Horas"], t["Horas por parada"], t["Cuadrante"],
-                             t["Tipo"].map(nv.tipo), t["Equipos"]], axis=-1),
+                             t["Tipo"].map(nv.tipo), t["Equipos"], detalle], axis=-1),
         hovertemplate="<b>%{customdata[0]}</b><br>Paradas: %{customdata[1]:,.0f}<br>Horas de parada: %{customdata[2]:,.1f}"
-                      "<br>Horas por parada: %{customdata[3]:,.1f}<br>Tipo de falla más frecuente: %{customdata[5]}<br>Equipos: %{customdata[6]:,.0f}"
-                      "<br>%{customdata[4]}<extra></extra>"))
+                      "<br>Horas por parada: %{customdata[3]:,.1f}<br>Tipo de falla más frecuente: %{customdata[5]}"
+                      + ("<br>Código: %{customdata[7]}" if por == "equipo" else "<br>Equipos: %{customdata[6]:,.0f}<br>%{customdata[7]}")
+                      + "<br>%{customdata[4]}<extra></extra>"))
     fig.add_shape(type="rect", xref="paper", yref="paper", x0=(cx - x0) / (x1 - x0), x1=1, y0=(cy - y0) / (y1 - y0), y1=1,
                   fillcolor=rgba(AZUL, .07), line_width=0, layer="below")
     raya = dict(color="#8fa0b1", dash="6px,4px", width=1.2)
@@ -1226,9 +1250,10 @@ def grafico_cuadrantes(t: pd.DataFrame, mp: float, mh: float, titulo: str, sub: 
     rango = t["Cuadrante"].map({q: k for k, q in enumerate(mf.CUADRANTES)}).to_numpy()
     orden = np.lexsort((-ly, rango))
     orden = orden if len(t) <= 12 else orden[rango[orden] < 3]
-    for i, lado in _rotulos(*en_px, cortos, radio, letra, ancho_px, alto_px - (30 if MOVIL else 22), 6 if MOVIL else 16, orden,
-                            (cx - x0) / (x1 - x0) * ancho_px, (cy - y0) / (y1 - y0) * alto_px):
-        fig.add_annotation(x=x[i], y=ly[i], text=cortos[i], showarrow=False, font=dict(color=NAVY, size=letra),
+    for i, lado, seg in _rotulos(*en_px, cortos, radio, letra, ancho_px, alto_px - (30 if MOVIL else 22), 6 if MOVIL else 16, orden,
+                            (cx - x0) / (x1 - x0) * ancho_px, (cy - y0) / (y1 - y0) * alto_px, None if MOVIL else segundas):
+        fig.add_annotation(x=x[i], y=ly[i], text=cortos[i] + (f"<br><span style='font-size:{.9 * letra:.1f}px;color:#556b82'>{seg}</span>" if seg else ""), showarrow=False,
+                           align={"derecha": "left", "izquierda": "right"}.get(lado, "center"), font=dict(color=NAVY, size=letra),
                            xanchor={"derecha": "left", "izquierda": "right"}.get(lado, "center"),
                            yanchor={"arriba": "bottom", "abajo": "top"}.get(lado, "middle"),
                            xshift={"derecha": radio, "izquierda": -radio}.get(lado, 0), yshift={"arriba": radio, "abajo": -radio}.get(lado, 0))
@@ -1285,14 +1310,16 @@ def cuadrantes_linea() -> None:
     st.session_state["_cuad_puntos"] = t["Nombre"].tolist()
     un = "una" if articulo == "Las" else "un"
     grafico(grafico_cuadrantes(t, mp, mh, f"Frecuencia y horas de parada por {uno}",
-                               f"Cada punto es {un} {uno}. Más a la derecha, más paradas; más arriba, más horas", rotulo),
+                               f"Cada punto es {un} {uno}. Más a la derecha, más paradas; más arriba, más horas"
+                               + ("" if MOVIL else ". Bajo el nombre, su código" if por == "equipo" else ". Bajo el nombre, el equipo con más horas o su código"), rotulo, por),
             key=f"cuadrante_{por}", on_select=partial(_desde_cuadrante, por), selection_mode="points")
 
     ver = st.pills("Cuadrante", mf.CUADRANTES, key=inicial("ver_cuad", None), label_visibility="collapsed")
     v = t[t["Cuadrante"] == ver] if ver else t
     st.session_state["_cuad_tabla"] = v["Nombre"].tolist()
-    v = v.assign(Nombre=v["Nombre"].map(nv.legible if por == "equipo" and not MOVIL else rotulo), Tipo=v["Tipo"].map(nv.tipo))
-    v = v[["Nombre", "Paradas", "Horas", "Horas por parada", "Cuadrante",
+    v = v.assign(Nombre=v["Nombre"].map(nv.legible if por == "equipo" and not MOVIL else rotulo), Tipo=v["Tipo"].map(nv.tipo),
+                 Principal=[nv.legible(p[0][0]) for p in v["Principales"]])
+    v = v[["Nombre", "Paradas", "Horas", "Horas por parada", *(["Principal"] if por != "equipo" else []), "Cuadrante",
            *(["Tipo"] if por != "causa" else []), *(["Equipos"] if por != "equipo" else []), "Última parada"]].round(1)
     st.dataframe(v, hide_index=True, width="stretch", height=min(36 * (len(v) + 1) + 2, 398), key=f"tabla_cuad_{por}",
                  on_select=partial(_desde_tabla_cuadrante, por), selection_mode="single-row", column_config={
@@ -1301,6 +1328,7 @@ def cuadrantes_linea() -> None:
         "Horas": st.column_config.NumberColumn("Horas de parada", format="localized"),
         "Horas por parada": st.column_config.NumberColumn(format="localized"),
         "Tipo": st.column_config.TextColumn("Tipo de falla más frecuente"),
+        "Principal": st.column_config.TextColumn("Equipo con más horas"),
         "Equipos": st.column_config.NumberColumn("Equipos con esta falla", format="%.0f"),
         "Última parada": st.column_config.DatetimeColumn(format="DD/MM/YYYY")})
     cero = int((t["Horas"] <= 0).sum())
@@ -1504,7 +1532,7 @@ def matriz_prioridad(t: pd.DataFrame, dias: int) -> go.Figure:
     nombres = [_nombre_zona(p, z) for p, z in zip(t["Proceso"], t["Zona"])]
     nombres = [x if len(x) <= (18 if MOVIL else 34) else x[:16 if MOVIL else 32] + "…" for x in nombres]
     lado = {"derecha": "middle right", "izquierda": "middle left", "arriba": "top center", "abajo": "bottom center"}
-    for i, l_ in _rotulos(px_, py_, nombres, 5 if MOVIL else 7, 9.5 if MOVIL else 11.5, ancho_px, alto_px, 5 if MOVIL else 12, t.index[t["Nivel"] <= 2].to_numpy(), -9, -9):
+    for i, l_, _ in _rotulos(px_, py_, nombres, 5 if MOVIL else 7, 9.5 if MOVIL else 11.5, ancho_px, alto_px, 5 if MOVIL else 12, t.index[t["Nivel"] <= 2].to_numpy(), -9, -9):
         fig.add_scatter(x=[100 * t.at[i, "Prob. falla"]], y=[t.at[i, "Horas por falla"]], mode="markers+text", marker=dict(size=10 if MOVIL else 15, color="rgba(0,0,0,0)"), text=[nombres[i]], textposition=lado[l_], showlegend=False,
                         textfont=dict(color=NAVY, size=9.5 if MOVIL else 11.5), hoverinfo="skip", cliponaxis=False)
     marcas = [v for v in (.5, 1, 2, 3, 5, 8, 12, 20, 40) if y0 <= v <= y1]
@@ -1654,10 +1682,6 @@ if t_prior.open:
                     "como vibración, temperatura o corriente.")
 
 # 3. Fallas probables: zona, tipo de falla, equipo y causa, hasta donde los avisos lo sostienen
-def _corto(t: str, largo: int) -> str:
-    return t if len(t) <= largo else t[:largo - 1].rstrip() + "…"
-
-
 def mapa_probables(t: pd.DataFrame, dias: int, elegida: tuple) -> go.Figure:
     """Zonas (filas) por tipo de falla (columnas); cada casilla es la probabilidad de esa falla y se puede tocar."""
     col = f"P{dias}"

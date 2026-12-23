@@ -618,14 +618,18 @@ def cuadrantes(df: pd.DataFrame, corte: pd.Timestamp, por: str, dias: float | No
         g = u.groupby(por)
         return pd.DataFrame({"Paradas": g.size(), "Horas": g["h"].sum(), "Última parada": g["inicio"].max(),
                              "Tipo": g["causa"].agg(lambda x: x.mode().iat[0]),
-                             "Equipos": g["equipo"].nunique()}).reset_index(names="Nombre")
+                             "Equipos": g["equipo"].nunique()}).reset_index(names="Nombre"), u
 
-    t, ref = agrupa(df), agrupa(df if referencia is None else referencia)
+    (t, u), (ref, _) = agrupa(df), agrupa(df if referencia is None else referencia)
     if t.empty or ref.empty:
-        return t.assign(Cuadrante=[]), np.nan, np.nan
+        return t.assign(Cuadrante=[], Principales=[]), np.nan, np.nan
     mp, mh = float(ref["Paradas"].mean()), float(ref["Horas"].mean())
     mas_p, mas_h = t["Paradas"] > mp, t["Horas"] > mh
     t["Horas por parada"] = t["Horas"] / t["Paradas"]
+    e = u.groupby([por, "equipo"])["h"].agg(["size", "sum"]).reset_index() if por != "equipo" else u.groupby("equipo")["h"].agg(["size", "sum"]).reset_index()
+    e = e.sort_values(["sum", "size"], ascending=False)
+    tres = {k: list(g[["equipo", "size", "sum"]].head(3).itertuples(index=False, name=None)) for k, g in e.groupby(por)}
+    t["Principales"] = t["Nombre"].map(tres)                                     # hasta 3 equipos: (nombre, paradas, horas)
     t["Cuadrante"] = np.select([mas_p & mas_h, ~mas_p & mas_h, mas_p & ~mas_h], CUADRANTES[:3], CUADRANTES[3])
     return t.sort_values(["Horas", "Paradas"], ascending=False, ignore_index=True), mp, mh
 
