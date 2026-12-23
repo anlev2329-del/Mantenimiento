@@ -319,6 +319,42 @@ def lectura_tipo(df: pd.DataFrame, causa: str, corte: pd.Timestamp, periodo: str
             f"más anotada en SAP, **{tipo(raiz.index[0]).lower()}** ({num(raiz.iloc[0])}, {pct(raiz.iloc[0] / n)}).")
 
 
+def enfoque_zona(f: pd.Series, e: dict, alta_h: float) -> list[tuple[str, str]]:
+    """Qué incluir en el plan de una zona y por qué, según sus avisos. Cada sugerencia lleva el dato que la respalda."""
+    r = []
+    if e["maduras"] >= 4 and e["repiten"] / e["maduras"] >= .5:
+        r.append(("Verificar la reparación anterior", f"{num(e['repiten'])} de {num(e['maduras'])} fallas del último año tuvieron otra del mismo tipo en la zona antes de 30 días"))
+    if e["n90"] >= 3 and e["n90"] >= 1.5 * e["previas"]:
+        r.append(("Atender primero: va en aumento", f"{num(e['n90'])} fallas en los últimos 90 días; al ritmo de los 9 meses anteriores serían {num(e['previas'], 1)}"))
+    if f["Horas por falla"] >= alta_h:
+        r.append(("Tener listos repuestos y procedimiento", f"cada falla detiene unas {num(f['Horas por falla'], 1)} h"))
+    if len(e["causa"]) and e["causa"].iloc[0] >= 3 and e["causa"].iloc[0] / e["n_rec"] >= .25:
+        r.append((f"Buscar el origen de «{tipo(e['causa'].index[0]).lower()}»", f"es la causa anotada en {num(e['causa'].iloc[0])} de {num(e['n_rec'])} avisos recientes"))
+    if f["Crítico"]:
+        r.append(("Revisar el efecto en seguridad y calidad", f"{equipo(f['Equipo líder'])} tiene nivel alto en la matriz ABC"))
+    return r or [("Inspeccionar en ruta", f"{num(e['n12'])} falla{'s' if e['n12'] != 1 else ''} en 12 meses, sin un patrón que se destaque en los avisos")]
+
+
+def lectura_prioridades(t: pd.DataFrame, dias: int, nombre: str, val: pd.DataFrame, sin_zona: float) -> str:
+    uno, esp, horas = t[t["Nivel"] == 1], max(t["Fallas esperadas"].sum(), 1e-9), max(t["Horas esperadas"].sum(), 1e-9)
+    if uno.empty:
+        texto = f"En {nombre}, ninguna zona llega al nivel 1 para los próximos {dias} días."
+    else:
+        varios = len(uno) != 1
+        texto = (f"En {nombre}, **{num(len(uno))} de {num(len(t))} zonas** {'son' if varios else 'es'} de **nivel 1** para los próximos {dias} días. "
+                 f"Reúne{'n' if varios else ''} el **{pct(uno['Fallas esperadas'].sum() / esp)}** de las fallas y el **{pct(uno['Horas esperadas'].sum() / horas)}** de las horas esperadas. "
+                 + ("Las primeras: " if varios else "Es ") + ", ".join(f"**{tipo(r['Zona'])}** ({pct(r['Prob. falla'])} de probabilidad, {num(r['Horas esperadas'], 1)} h esperadas)" for _, r in uno.head(3).iterrows()) + ".")
+    if len(val) and pd.notna(val.at[1, "Fallaron"]):
+        texto += (f"\n\nAl repetir este cálculo en {num(val['Fechas'].iloc[0])} fechas pasadas, falló el **{pct(val.at[1, 'Fallaron'])}** de las zonas de nivel 1 en los {dias} días siguientes"
+                  + (f", frente al {pct(val.at[3, 'Fallaron'])} de las de nivel 3." if pd.notna(val.at[3, "Fallaron"]) else "."))
+        casos = val.at[1, "Zonas"] * val["Fechas"].iloc[0]
+        if casos < 30:
+            texto += f" Son solo {num(casos)} casos de nivel 1: tome ese porcentaje como aproximado."
+    if sin_zona >= .05:
+        texto += f"\n\nEl {pct(sin_zona)} de los avisos del último año está a nombre de toda la línea: no se puede asignar a una zona y no entra en este orden."
+    return texto
+
+
 def lectura_avisos(df: pd.DataFrame, periodo: str) -> str:
     """Cuánto pesan las paradas largas, dónde se concentran las horas y cuál fue la mayor."""
     n, h = len(df), df["duracion_h"].clip(lower=0).sum()

@@ -708,6 +708,100 @@ def clasificar_abc(df: pd.DataFrame, corte: pd.Timestamp, matriz: pd.DataFrame, 
     return t.rename(columns={"equipo": "Equipo", "size": "Fallas ABC", "sum": "Horas ABC"})
 
 
+# ── Prioridades: qué zona atender antes de que falle ───────────────────────
+
+BANDAS_PROB = (0.25, 0.50)                  # media desde, alta desde
+BANDAS_HORAS = UMBRALES_ABC["M"][::-1]      # horas por falla: media desde, alta desde (matriz ABC)
+RACHAS = 0.6                                # las fallas de una zona llegan en rachas; valor ajustado con pronósticos de fechas pasadas
+
+
+def zonas_generales(ubicaciones: pd.DataFrame) -> set[str]:
+    """Nombres que en SAP son la línea completa: un aviso escrito así no dice en qué zona ocurrió."""
+    t = ubicaciones[(ubicaciones["tipo"] == "nombre") & (ubicaciones["ubicacion"].str.count("-") == 2)]
+    return set(t["clave"]) | {"SIN UBICACION", "ZONA", "NO TOCAR"}
+
+
+def prob_zona(esperadas):
+    """Probabilidad de al menos una falla, con conteos binomiales negativos (admiten rachas)."""
+    return 1 - (1 + np.asarray(esperadas, dtype=float) / RACHAS) ** -RACHAS
+
+
+def dias_hasta(fallas_dia: float, prob: float = BANDAS_PROB[0]) -> float:
+    """Días en que la probabilidad acumulada de fallar llega a `prob`."""
+    return RACHAS * ((1 - prob) ** (-1 / RACHAS) - 1) / max(fallas_dia, 1e-9)
+
+
+def prioridades(df: pd.DataFrame, corte: pd.Timestamp, dias: int, inicios: dict, generales: set[str],
+                criticos: frozenset = frozenset(), lista_completa: bool = True) -> pd.DataFrame:
+    """Nivel de prioridad de cada zona según la probabilidad de fallar en `dias` y las horas que detiene cada falla.
+
+    `criticos`: equipos con seguridad o calidad alta en la matriz ABC; si el equipo con más fallas de la zona es uno
+    de ellos, la consecuencia es alta aunque la parada sea corta.
+    """
+    especifica = ~df["zona"].map({z: _nombre_ubicacion(z) in generales for z in df["zona"].unique()})
+    if not especifica.any():
+        return pd.DataFrame()
+    t = riesgo_equipos(df.assign(equipo=df["zona"]), corte, dias, inicios, None, lista_completa).rename(columns={"Equipo": "Zona"})
+    t = t[~t["Zona"].map(lambda z: _nombre_ubicacion(z) in generales)].copy()
+    t["Prob. falla"] = prob_zona(t["Fallas esperadas"])
+    t["Horas por falla"] = t["Horas esperadas"] / t["Fallas esperadas"]
+    peso = 0.5 ** ((corte - df["inicio"]) / pd.Timedelta(days=VIDA_MEDIA_EQUIPO))
+    lider = df.assign(w=peso)[especifica].groupby(["Proceso", "zona", "equipo"])["w"].sum().reset_index().sort_values("w").drop_duplicates(["Proceso", "zona"], keep="last")
+    t = t.merge(lider.rename(columns={"zona": "Zona", "equipo": "Equipo líder"}).drop(columns="w"), on=["Proceso", "Zona"], how="left")
+    t["Crítico"] = [(p, e) in criticos for p, e in zip(t["Proceso"], t["Equipo líder"])]
+    p, h = np.digitize(t["Prob. falla"], BANDAS_PROB), np.where(t["Crítico"], 2, np.digitize(t["Horas por falla"], BANDAS_HORAS))
+    t["Nivel"] = np.select([p + h >= 3, p + h == 2], [1, 2], 3)
+    return t.sort_values(["Nivel", "Horas esperadas"], ascending=[True, False], ignore_index=True)
+
+
+def validar_prioridades(df: pd.DataFrame, corte: pd.Timestamp, dias: int, inicios: dict, generales: set[str],
+                        criticos: frozenset = frozenset(), cortes: int = 8, lista_completa: bool = True) -> pd.DataFrame:
+    """Repite la priorización en fechas de los dos últimos años, con los datos de entonces, y mide qué pasó después."""
+    filas = []
+    for c in pd.date_range(corte - pd.Timedelta(days=720), corte - pd.Timedelta(days=dias), periods=cortes):
+        antes, luego = df[df["inicio"] <= c], df[(df["inicio"] > c) & (df["inicio"] <= c + pd.Timedelta(days=dias))]
+        antes = antes[antes["Proceso"].map(lambda p: (c - inicios[p]).days >= 365)]
+        luego = luego[luego["Proceso"].isin(antes["Proceso"].unique())]
+        if len(antes) < 20 or luego.empty:
+            continue
+        t = prioridades(antes, c, dias, inicios, generales, criticos, lista_completa)
+        if t.empty:
+            continue
+        r = luego.assign(h=luego["duracion_h"].clip(lower=0).fillna(0)).groupby(["Proceso", "zona"])["h"].agg(["size", "sum"])
+        r = r.reindex(pd.MultiIndex.from_frame(t[["Proceso", "Zona"]])).fillna(0)
+        filas.append(pd.DataFrame({"corte": c, "nivel": t["Nivel"], "fallas": r["size"].to_numpy(), "horas": r["sum"].to_numpy(),
+                                   "total_f": len(luego), "total_h": luego["duracion_h"].clip(lower=0).sum()}))
+    if not filas:
+        return pd.DataFrame()
+    t = pd.concat(filas)
+    tot = t.drop_duplicates("corte")[["total_f", "total_h"]].sum()
+    g = t.groupby("nivel").agg(zonas=("fallas", "size"), fallaron=("fallas", lambda x: (x > 0).mean()), f=("fallas", "sum"), h=("horas", "sum"))
+    g = g.reindex([1, 2, 3])
+    return pd.DataFrame({"Zonas": g["zonas"].fillna(0) / len(filas), "Fallaron": g["fallaron"], "Fallas": g["f"].fillna(0) / tot["total_f"],
+                         "Horas": g["h"].fillna(0) / max(tot["total_h"], 1e-9), "Fechas": len(filas)})
+
+
+def evidencia_zona(df: pd.DataFrame, corte: pd.Timestamp, proceso: str, zona: str) -> dict:
+    """Lo que dicen los avisos de una zona, para armar su plan: equipos, tipos, causas, repeticiones y tendencia."""
+    z = df[(df["Proceso"] == proceso) & (df["zona"] == zona)].sort_values("inicio")
+    edad = (corte - z["inicio"]) / pd.Timedelta(days=1)
+    rec = z[edad <= 730] if (edad <= 730).sum() >= 3 else z
+    con_codigo = rec[~rec["equipo"].str.endswith("[No]")]
+    peso = 0.5 ** ((corte - con_codigo["inicio"]) / pd.Timedelta(days=VIDA_MEDIA_EQUIPO))
+    causa = rec.loc[~rec["detalle_causa"].isin(["SIN DETALLE", "NO APLICA"]), "detalle_causa"].value_counts()
+    # Una falla «se repite» si en la misma zona hay otra del mismo tipo antes de 30 días.
+    ano = z[edad <= 365]
+    sig = z.groupby("causa")["inicio"].shift(-1) - z["inicio"]
+    maduras = ano.index[(corte - ano["inicio"]) >= pd.Timedelta(days=30)]
+    return {
+        "equipos": (con_codigo.assign(w=peso).groupby("equipo")["w"].sum() / max(peso.sum(), 1e-9)).sort_values(ascending=False),
+        "tipos": rec["causa"].value_counts(normalize=True), "causa": causa, "n_rec": len(rec), "meses": 24 if len(rec) < len(z) or edad.max() <= 730 else None,
+        "n12": len(ano), "h12": float(ano["duracion_h"].clip(lower=0).sum()),
+        "repiten": int((sig.loc[maduras] <= pd.Timedelta(days=30)).sum()), "maduras": len(maduras),
+        "n90": int((edad <= 90).sum()), "previas": float(((edad > 90) & (edad <= 365)).sum() * 90 / 275), "ultima": z["inicio"].max(),
+    }
+
+
 def cambios_equipos(df: pd.DataFrame, corte: pd.Timestamp, meses: int = 12, minimo: int = 5,
                     inicio_obs: pd.Timestamp | None = None) -> pd.DataFrame:
     """Equipos cuya cantidad de fallas cambió entre los últimos `meses` y los `meses` anteriores.
