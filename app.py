@@ -99,7 +99,6 @@ st.markdown(
     [data-testid="stPlotlyChart"] {padding: 0; box-sizing: border-box; overflow: hidden;}
     [data-testid="stDataFrame"] {border-radius: 8px; overflow: hidden; border: 1px solid #c8d1dc;}
     [data-testid="stExpander"] details {background: #eef2f6; border-radius: 8px; border-color: #c8d1dc;}
-    [data-testid="stSidebar"] [data-testid="stExpander"] details {background: transparent; border-color: #364c63;}
     .stMain [data-testid="stAlert"] {border-radius: 6px;}
     .cab-l {font-size: 1.02rem; color: #3d5166; line-height: 1.5; margin: -4px 0 14px; max-width: 78ch;}
     .cab-l b {color: #1d2d3e; font-weight: 600;}
@@ -156,13 +155,48 @@ st.markdown(
     .stTabs [role="tabpanel"] {padding-top: 12px;}
 
     /* ---------- Barra lateral ---------- */
-    .marca {padding: 2px 0 14px; border-bottom: 1px solid #364c63; margin-bottom: 8px;}
-    .marca .n1 {font-size: 1.05rem; font-weight: 600; color: #fff; line-height: 1.2;}
-    .marca .n2 {display: flex; align-items: center; gap: 6px; font-size: .72rem; color: #8fa5ba; margin-top: 5px;}
-    .paso {margin: 18px 0 6px; padding-bottom: 6px; font-weight: 600; color: #fff; font-size: .86rem;
-           border-bottom: 1px solid #364c63;}
+    [data-testid="stSidebarHeader"] {position: absolute; top: 12px; right: 10px; height: auto; padding: 0; margin: 0; z-index: 5;}
+    [data-testid="stSidebarContent"], [data-testid="stSidebarContent"] > div:has(> [data-testid="stSidebarUserContent"]) {padding-left: 0; padding-right: 0;}
+    [data-testid="stSidebarContent"] {scrollbar-width: thin; scrollbar-color: #40566d transparent;}
+    [data-testid="stSidebarContent"] [data-testid="stSidebarUserContent"] {padding: 20px 20px 28px !important;}
+    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] {margin-bottom: 0;}
+    .marca .n1 {white-space: nowrap; font-size: 1.08rem; font-weight: 600; color: #fff; line-height: 1.25; padding-right: 34px;}
+    .marca .n2 {display: flex; align-items: center; gap: 6px; font-size: .74rem; color: #9fb4c9; margin-top: 3px;}
+    .paso {margin: 16px 0 2px; font-weight: 600; color: #fff; font-size: .92rem; line-height: 1.3;}
+    [data-testid="stSidebar"] p.nota {font-size: .82rem; color: #a9bccf; line-height: 1.4; margin: 0;} .nota b {color: #e5eaf0; font-weight: 600;}
+    [data-testid="stSidebar"] [data-testid="stVerticalBlock"] {gap: .7rem;}
+    [data-testid="stSidebar"] [data-testid="stWidgetLabel"] p {font-size: .82rem; color: #c3d0dd;}
+    /* período: el valor elegido se lee bien sobre el fondo oscuro */
+    .st-key-periodo [data-testid="stSliderThumbValue"], .st-key-periodo [data-testid="stSliderThumbValue"] * {color: #fff !important; font-weight: 600; font-size: .86rem;}
+    .st-key-periodo [data-testid="stSlider"] {padding: 12px 6px 0; margin-bottom: -14px;}
+    .st-key-periodo [data-testid="stSliderTickBar"] {display: none;}
+    [data-testid="stSidebar"] [data-testid="stMultiSelect"] [data-tag] {background: #0a6ed1; color: #fff;}
+    .st-key-opciones [data-testid="stMarkdownContainer"] {font-size: .86rem; line-height: 1.5;}
+    .st-key-opciones [data-testid="stCaptionContainer"] {opacity: 1;}
+    .st-key-opciones [data-testid="stCaptionContainer"] p {font-size: .82rem; color: #a9bccf;}
+    /* listas agrupadas: exportar y más opciones */
+    [data-testid="stSidebar"] .st-key-exportar, [data-testid="stSidebar"] .st-key-opciones {
+        gap: 0; background: #26394d; border: 1px solid #3a5068; border-radius: 8px; overflow: hidden;}
+    .st-key-exportar > div + div, .st-key-opciones > div + div {border-top: 1px solid #3a5068;}
+    .st-key-exportar .stButton button, .st-key-exportar .stDownloadButton button {
+        min-height: 42px; border: none; border-radius: 0; background: transparent; padding: 0 14px; justify-content: flex-start; color: #e5eaf0; box-shadow: none;}
+    .st-key-exportar .stButton button:hover {background: #30465d; color: #fff;}
+    .st-key-exportar .stDownloadButton button {background: #0a6ed1; color: #fff;}
+    .st-key-exportar .stDownloadButton button:hover {background: #0b7be8;}
+    .st-key-exportar button:focus-visible, .st-key-opciones summary:focus-visible {outline: 2px solid #7ab8f5; outline-offset: -2px;}
+    .st-key-exportar button > div, .st-key-exportar button > div > span, .st-key-exportar button [data-testid="stMarkdownContainer"] {flex: 1 1 auto; width: 100%; justify-content: flex-start;}
+    .st-key-exportar button [data-testid="stIconMaterial"] {flex: 0 0 auto;}
+    .st-key-exportar button p {display: flex; justify-content: space-between; align-items: center; width: 100%; font-size: .88rem; font-weight: 500;}
+    .st-key-exportar button p span {font-size: .78rem; font-weight: 400; color: #a9bccf !important;}
+    .st-key-exportar .stDownloadButton button p span {color: #fff !important; font-weight: 600;}
+    .st-key-exportar [data-testid="stSpinner"] {min-height: 42px; padding: 0 14px; display: flex; align-items: center;}
+    [data-testid="stSidebar"] .st-key-opciones [data-testid="stExpander"] details {border: none; border-radius: 0; background: transparent;}
+    .st-key-opciones [data-testid="stExpander"] summary {min-height: 42px; padding: 0 14px;}
+    .st-key-opciones [data-testid="stExpander"] summary:hover {background: #30465d;}
+    .st-key-opciones [data-testid="stExpander"] summary p {font-size: .88rem; font-weight: 500; color: #e5eaf0;}
+    .st-key-quitar button {padding: 0; min-height: 0; color: #7ab8f5;} .st-key-quitar button p {font-size: .82rem;}
     .qr {background: #fff; border-radius: 6px; padding: 8px; text-align: center; margin-bottom: 8px;}
-    .qr svg {width: 100%; max-width: 200px; height: auto;}
+    .qr svg {display: block; width: 100%; max-width: 190px; height: auto; margin: 0 auto;}
     /* ---------- Celular ---------- */
     @media (max-width: 640px) {
       .block-container {padding: 3.2rem .7rem 2rem !important;}
@@ -428,24 +462,28 @@ def comparar(df: pd.DataFrame, corte: pd.Timestamp, cfg: dict, inicios: dict, lo
 with st.sidebar:
     st.markdown(f"<div class='marca'><div class='n1'>{marca.PRODUCTO}</div>"
                 f"<div class='n2'>{marca.svg(14)}{marca.NOMBRE}</div></div>", unsafe_allow_html=True)
-    st.toggle("Vista para celular", key="movil", help="Gráficos y tarjetas adaptados a pantallas angostas. "
-              "Se activa sola al abrir la aplicación desde un teléfono.")
     caja_alcance = st.container()
-    caja_horizonte = st.container()
-    caja_avanzado = st.expander("Ajustes avanzados del modelo", icon=":material/tune:")
-    caja_datos = st.expander("Archivo de datos", icon=":material/upload_file:")
-    with st.expander("Abrir en el celular", icon=":material/smartphone:"):
-        try:
-            import segno
-            qr = segno.make(URL_PUBLICA, error="m")
-            st.markdown(f"<div class='qr'>{qr.svg_inline(scale=4, dark='#1d2d3e', light='#ffffff', border=2)}</div>",
-                        unsafe_allow_html=True)
-        except ImportError:
-            pass
-        st.markdown(f"Escanee el código con la cámara del teléfono o abra **{URL_PUBLICA.removeprefix('https://')}**.\n\n"
-                    "**Instalar como aplicación:** en el teléfono abra el enlace y elija *Agregar a pantalla de inicio* "
-                    "(Safari: botón Compartir · Chrome: menú ⋮). Queda con su ícono y a pantalla completa.")
+    caja_horizonte = st.container(key="periodo")
     caja_descarga = st.container()
+    st.markdown("<div class='paso'>Más opciones</div>", unsafe_allow_html=True)
+    with st.container(key="opciones"):
+        caja_avanzado = st.expander("Ajustes del modelo", icon=":material/tune:")
+        caja_datos = st.expander("Archivo de datos", icon=":material/table_chart:")
+        caja_celular = st.expander("Ver en el celular", icon=":material/smartphone:")
+
+with caja_celular:
+    try:
+        import segno
+        qr = segno.make(URL_PUBLICA, error="m")
+        st.markdown(f"<div class='qr'>{qr.svg_inline(omitsize=True, dark='#1d2d3e', light='#ffffff', border=2)}</div>",
+                    unsafe_allow_html=True)
+    except ImportError:
+        pass
+    st.markdown(f"Escanee el código con la cámara del teléfono o abra **{URL_PUBLICA.removeprefix('https://')}**.\n\n"
+                "**Instalar como aplicación:** en el teléfono abra el enlace y elija *Agregar a pantalla de inicio* "
+                "(Safari: botón Compartir · Chrome: menú ⋮). Queda con su ícono y a pantalla completa.")
+    st.toggle("Usar la vista para celular", key="movil", help="Gráficos y tarjetas adaptados a pantallas angostas. "
+              "Se activa sola al abrir la aplicación desde un teléfono.")
 
 with caja_datos:
     subido = st.file_uploader("Cargar otro archivo de avisos (.xlsx)", type=["xlsx"], help=(
@@ -483,18 +521,28 @@ proceso = proceso or st.session_state["_proceso_ok"]
 st.session_state["_proceso_ok"] = proceso
 
 with caja_avanzado:
-    st.caption("Los valores por defecto son los recomendados. Cámbielos solo para explorar escenarios.")
     primer_dia = datos["inicio"].min().date()
+    RECOMENDADO = dict(base_ritmo=next(iter(mf.BASES)), desde=primer_dia, incertidumbre=0.30, metodo=next(iter(mf.METODOS)),
+                       distribucion="Auto (AIC)", parada="empirico", pct_parada=100.0, n_sim=5000, confianza=80, semilla=42, ventana=30)
+    for clave, valor in RECOMENDADO.items():
+        st.session_state.setdefault(clave, valor)
+    cambiados = sum(st.session_state[c] != v for c, v in RECOMENDADO.items())
+    if cambiados:
+        st.caption(f"{cambiados} ajuste{'s' if cambiados > 1 else ''} distinto{'s' if cambiados > 1 else ''} del valor recomendado.")
+        st.button("Volver a los recomendados", key="btn_recomendado", width="stretch", icon=":material/restart_alt:",
+                  on_click=lambda: st.session_state.update(RECOMENDADO))
+    else:
+        st.caption("Está usando los valores recomendados. Cámbielos solo para explorar otros supuestos.")
     base_ritmo = st.radio(
         "Ritmo de fallas de referencia", key="base_ritmo", options=list(mf.BASES), format_func=mf.BASES.get,
         help="Período que fija cuántas fallas se esperan. En las pruebas con fechas pasadas, los últimos 12 meses "
              "se acercaron más a lo que ocurrió que todo el historial.")
     desde = st.slider(
         "Usar historial desde", key="desde", min_value=primer_dia,
-        max_value=(CORTE - pd.DateOffset(months=12)).date(), value=primer_dia, format="MMM YYYY",
+        max_value=(CORTE - pd.DateOffset(months=12)).date(), format="MM/YYYY",
         help="El historial define cómo se agrupan las fallas en el tiempo. Con «Todo el historial» también fija el ritmo.")
     incertidumbre = st.select_slider(
-        "Cuánto puede cambiar el ritmo", key="incertidumbre", options=[0.0, 0.15, 0.30, 0.45], value=0.30,
+        "Cuánto puede cambiar el ritmo", key="incertidumbre", options=[0.0, 0.15, 0.30, 0.45],
         format_func={0.0: "Nada", 0.15: "Poco (±15 %)", 0.30: "Medio (±30 %)", 0.45: "Mucho (±45 %)"}.get,
         help="El ritmo de un año no se repite exacto al siguiente. Con ±30 %, el rango de 80 % contuvo el total real en "
              "cerca de 8 de cada 10 pruebas; sin esta variación, solo en 4 de cada 10.")
@@ -506,32 +554,38 @@ with caja_avanzado:
     modelo_parada = st.radio("Duración de cada parada", key="parada", options=["empirico", "lognormal"],
                              horizontal=True, format_func={"lognormal": "Modelada", "empirico": "Histórica"}.get)
     pct_parada = st.select_slider("Ignorar paradas atípicas por encima de", [90.0, 95.0, 97.5, 99.0, 99.5, 100.0],
-                                  value=100.0, format_func=lambda v: "No ignorar" if v == 100 else f"P{v:g}",
+                                  key="pct_parada", format_func=lambda v: "No ignorar" if v == 100 else f"P{v:g}",
                                   help="Por defecto se usan todas las paradas. Descarte las más largas solo si sabe que "
                                        "son errores de registro (p. ej. avisos que quedaron abiertos): las paradas largas "
                                        "reales pesan mucho en el total de horas.")
-    n_sim = st.select_slider("Escenarios simulados", key="n_sim", options=[1000, 2000, 5000, 10000, 20000], value=5000)
+    n_sim = st.select_slider("Escenarios simulados", key="n_sim", options=[1000, 2000, 5000, 10000, 20000])
     confianza = st.radio("Nivel de confianza de los rangos", key="confianza", options=[80, 90],
                          format_func=lambda c: f"{c} %", horizontal=True)
-    semilla = st.number_input("Semilla aleatoria", 0, 10**6, 42, help="Misma semilla = mismos resultados.")
-    ventana = st.slider("Ventana para el riesgo por equipo (días)", 7, 90, 30)
+    semilla = st.number_input("Semilla aleatoria", 0, 10**6, key="semilla", help="Misma semilla = mismos resultados.")
+    ventana = st.slider("Ventana para el riesgo por equipo (días)", 7, 90, key="ventana")
 
 with caja_alcance:
     st.markdown("<div class='paso'>Filtros</div>", unsafe_allow_html=True)
     base = datos if proceso == PLANTA else datos[datos["Proceso"] == proceso]
     base = base[base["inicio"] >= pd.Timestamp(desde)]
-    causas = st.multiselect("Tipo de falla (opcional)", key="causas", options=sorted(base["causa"].unique()),
+    causas = st.multiselect("Tipo de falla", key="causas", options=sorted(base["causa"].unique()), format_func=nv.tipo,
                             placeholder="Todos los tipos")
     if causas:
         base = base[base["causa"].isin(causas)]
-    equipos = st.multiselect("Equipos específicos (opcional)", key="equipos",
-                             options=base["equipo"].value_counts().index.tolist(), placeholder="Todos los equipos",
-                             help="Ordenados de más a menos fallas. Deje vacío para ver la línea completa.")
+    equipos = st.multiselect("Equipo", key="equipos", options=base["equipo"].value_counts().index.tolist(), format_func=nv.legible,
+                             placeholder="Todos los equipos", help="Ordenados de más a menos fallas. Deje vacío para ver la línea completa.")
     unidad = base[base["equipo"].isin(equipos)] if equipos else base
+    n_eq = unidad["equipo"].nunique()
+    st.markdown(f"<p class='nota'><b>{num(len(unidad))}</b> falla{'s' if len(unidad) != 1 else ''} en <b>{num(n_eq)}</b> "
+                f"equipo{'s' if n_eq != 1 else ''}</p>", unsafe_allow_html=True)
+    if causas or equipos:
+        with st.container(key="quitar"):
+            st.button("Quitar filtros", type="tertiary", icon=":material/filter_alt_off:", key="btn_quitar", on_click=_limpiar_filtros)
 
 with caja_horizonte:
-    st.markdown("<div class='paso'>Horizonte</div>", unsafe_allow_html=True)
-    horizonte = st.slider("Meses a pronosticar", key="horizonte", min_value=3, max_value=36, value=12)
+    st.markdown("<div class='paso'>Período a pronosticar</div>", unsafe_allow_html=True)
+    horizonte = st.slider("Meses a pronosticar", key="horizonte", min_value=3, max_value=36, value=12, format="%d meses", label_visibility="collapsed")
+    nota_periodo = st.empty()
 
 LO, HI = (10, 90) if confianza == 80 else (5, 95)
 cfg = asdict(mf.ConfigSim(metodo, distribucion, n_sim, horizonte, int(semilla), modelo_parada, pct_parada,
@@ -547,6 +601,7 @@ except ValueError as e:
     st.stop()
 
 sim = an.sim
+nota_periodo.markdown(f"<p class='nota'>{nv.mes(sim.meses[0]).capitalize()} a {nv.mes(sim.meses[-1])}</p>", unsafe_allow_html=True)
 tot_f, tot_h = sim.fallas.sum(1), sim.horas.sum(1)
 ult_f, _ = an.ultimos_12
 act, ant = an.actual, an.anterior
@@ -1629,23 +1684,24 @@ def reporte_excel() -> bytes:
     return buf.getvalue()
 
 
-def descarga(nombre_btn: str, clave: str, generar, archivo: str, mime: str, icono: str, **extra) -> None:
-    """Botón en dos pasos: prepara el archivo y lo ofrece. Generarlo al vuelo con un solo clic no funciona en la versión web."""
+def descarga(formato_arch: str, clave: str, generar, archivo: str, mime: str, icono: str) -> None:
+    """Fila de «Exportar» en dos pasos: prepara el archivo y lo ofrece. Generarlo al vuelo con un solo clic no funciona en la versión web."""
     firma = (proceso, tuple(causas), tuple(equipos), str(desde), tuple(cfg.items()), confianza, meta_mes, presupuesto, meta_total, ventana)
     hueco, listo = st.empty(), st.session_state.get(clave)
     if not (listo and listo[0] == firma):
-        if not hueco.button(f"Preparar {nombre_btn}", key=f"btn_{clave}", width="stretch", icon=icono, **extra):
+        if not hueco.button(f"{formato_arch} :gray[Preparar]", key=f"btn_{clave}", width="stretch", icon=icono):
             return
-        with hueco, st.spinner(f"Preparando {nombre_btn}…"):
+        with hueco, st.spinner(f"Preparando {formato_arch}…"):
             listo = st.session_state[clave] = (firma, generar())
-    hueco.download_button(f"Descargar {nombre_btn}", listo[1], key=f"baja_{clave}", type="primary", width="stretch", on_click="ignore",
+    hueco.download_button(f"{formato_arch} :gray[Descargar]", listo[1], key=f"baja_{clave}", width="stretch", on_click="ignore",
                           file_name=archivo, mime=mime, icon=":material/download:")
 
 
-with caja_descarga:
-    st.divider()
-    descarga("PowerPoint", "ppt_lateral", lambda: ippt.generar(contexto_informe(), list(ip.SECCIONES)), f"presentacion_fallas_{ARCHIVO}.pptx",
-             MIME_PPT, ":material/slideshow:",
-             help="Presentación completa con gráficos editables, explicación y notas del orador. Para elegir los temas, use la pestaña «Informe y método».")
+caja_descarga.markdown("<div class='paso'>Exportar</div>", unsafe_allow_html=True)
+with caja_descarga.container(key="exportar"):
+    descarga("PowerPoint", "ppt_lateral", lambda: ippt.generar(contexto_informe(), list(ip.SECCIONES)),
+             f"presentacion_fallas_{ARCHIVO}.pptx", MIME_PPT, ":material/slideshow:")
+    descarga("PDF", "pdf_lateral", lambda: ip.generar(contexto_informe(), list(ip.SECCIONES)),
+             f"informe_fallas_{ARCHIVO}.pdf", "application/pdf", ":material/picture_as_pdf:")
     descarga("Excel", "excel_lateral", reporte_excel, f"pronostico_fallas_{ARCHIVO}.xlsx",
              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ":material/table_view:")

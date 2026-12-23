@@ -15,6 +15,7 @@ showWidgetBorder = true
 chartCategoricalColors = ["#0a6ed1", "#1d2d3e", "#1b9aaa", "#e8a33d", "#c0392b", "#3a8f5c", "#6c5fc7", "#7a8794"]
 
 [theme.sidebar]
+primaryColor = "#4d9ff0"
 backgroundColor = "#1d2d3e"
 secondaryBackgroundColor = "#2a3d52"
 textColor = "#e5eaf0"
