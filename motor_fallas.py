@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import unicodedata
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -71,6 +72,18 @@ def _texto(serie: pd.Series) -> pd.Series:
     return serie.map(limpiar).astype("string")
 
 
+def _sin_tildes(texto: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFD", texto) if unicodedata.category(c) != "Mn" or c == "\u0303")
+
+
+def _unificar(serie: pd.Series) -> pd.Series:
+    """Reúne las variantes con y sin tilde de un mismo texto («MECANICAS» y «MECÁNICAS») en la más frecuente."""
+    preferida: dict[str, str] = {}
+    for texto in serie.value_counts().index:
+        preferida.setdefault(_sin_tildes(texto), texto)
+    return serie.map({t: preferida[_sin_tildes(t)] for t in serie.unique()}).astype("string")
+
+
 def cargar_fallas(fuente) -> pd.DataFrame:
     df = pd.read_excel(fuente)
     df.columns = [str(c).strip() for c in df.columns]
@@ -93,14 +106,14 @@ def cargar_fallas(fuente) -> pd.DataFrame:
     codigo = col("Codigo_Activo").fillna("s/c")
     nombre = col("Equipo").fillna(col("Ubicacion_tecnica")).fillna("Activo " + codigo)
     df["equipo"] = nombre.str.upper() + " [" + codigo + "]"
-    df["causa"] = (
+    df["causa"] = _unificar(
         col("Grupo_catalogo_causa").fillna("SIN CAUSA")
         .str.replace("CAUSAS ", "", regex=False)
         .str.replace(" ACESCO", "", regex=False)
         .str.strip()
     )
-    df["sintoma"] = col("Sintoma_averia").fillna("SIN SÍNTOMA").str.upper()
-    df["detalle_causa"] = col("Descripcion_causa").fillna("SIN DETALLE").str.upper()
+    df["sintoma"] = _unificar(col("Sintoma_averia").fillna("SIN SÍNTOMA").str.upper())
+    df["detalle_causa"] = _unificar(col("Descripcion_causa").fillna("SIN DETALLE").str.upper())
     return df.sort_values("inicio").reset_index(drop=True)
 
 
@@ -571,3 +584,18 @@ def cambios_equipos(df: pd.DataFrame, corte: pd.Timestamp, meses: int = 12, mini
 def movil_12m(mensual: pd.DataFrame) -> pd.DataFrame:
     """Fallas y horas acumuladas en ventanas móviles de 12 meses completos."""
     return mensual.loc[~mensual["parcial"], ["fallas", "horas"]].rolling(12).sum().dropna()
+
+
+def escenarios_12m(mensual: pd.DataFrame, matriz: np.ndarray, col: str) -> np.ndarray:
+    """Acumulado móvil de 12 meses de cada escenario, uniendo los últimos meses reales con los simulados."""
+    real = mensual.loc[~mensual["parcial"], col]
+    previos = np.tile(real.tail(11).to_numpy(dtype=float), (len(matriz), 1))
+    acum = np.cumsum(np.hstack([np.zeros((len(matriz), 1)), previos, matriz]), axis=1)
+    return acum[:, 12:] - acum[:, :-12]
+
+
+def evolucion_12m(mensual: pd.DataFrame, matriz: np.ndarray, col: str, percentiles: tuple = (10, 25, 75, 90)
+                  ) -> tuple[pd.Series, np.ndarray, dict[int, np.ndarray]]:
+    """Acumulado móvil de 12 meses: serie real y, para cada mes simulado, su promedio y sus percentiles."""
+    futuro = escenarios_12m(mensual, matriz, col)
+    return (movil_12m(mensual)[col], futuro.mean(0), dict(zip(percentiles, np.percentile(futuro, percentiles, axis=0))))

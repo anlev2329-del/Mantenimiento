@@ -16,17 +16,58 @@ def num(x: float, dec: int = 0) -> str:
     return s.replace(",", "_").replace(".", ",").replace("_", ".")
 
 
+def cuanto(x: float) -> str:
+    """Promedios: con menos de 10, un decimal («0,5 fallas» dice más que «1 fallas»)."""
+    return num(x, 1) if x < 10 else num(x)
+
+
 def pct(x: float, dec: int = 0) -> str:
-    return f"{num(x * 100, dec)} %"
+    return f"{num(x * 100, dec)}\u00a0%"      # espacio que no se parte al final del renglón
 
 
 def mes(ts: pd.Timestamp) -> str:
     return f"{MESES[ts.month - 1]} {ts.year}"
 
 
+_MENORES = {"DE", "DEL", "LA", "EL", "LOS", "LAS", "Y", "A", "AL", "EN", "CON", "PARA", "POR"}
+_TILDES = {"HIDRAULICAS": "Hidráulicas", "NEUMATICAS": "Neumáticas", "GALVANIZACION": "Galvanización", "HIDRAULICO": "Hidráulico",
+           "HIDRAULICA": "Hidráulica", "NEUMATICO": "Neumático", "NEUMATICA": "Neumática", "LINEA": "Línea", "LAMINA": "Lámina",
+           "TUBERIA": "Tubería", "MAQUINA": "Máquina", "AUTOMATICO": "Automático", "AUTOMATA": "Autómata", "FORMACION": "Formación",
+           "MAGNETICO": "Magnético", "HIDROGENO": "Hidrógeno", "MODULO": "Módulo", "TRASLACION": "Traslación", "ESTACION": "Estación",
+           "TERMICO": "Térmico", "MOVIL": "Móvil", "DEFORMACION": "Deformación"}
+
+
+def _palabra(w: str, primera: bool) -> str:
+    if any(c.isdigit() for c in w) or (len(w) <= 2 and w not in _MENORES):
+        return w                                       # códigos y siglas (LGC1, MT2, BR) quedan igual
+    if w in _MENORES and not primera:
+        return w.lower()
+    return _TILDES.get(w, w.capitalize())
+
+
+def legible(texto: str) -> str:
+    """Texto de SAP en mayúsculas → escritura normal, sin tocar códigos."""
+    t = str(texto)
+    if t != t.upper():
+        return t
+    n = -1
+
+    def cambia(m):
+        nonlocal n
+        n += 1
+        return _palabra(m.group(0), n == 0)
+    return re.sub(r"[^\W_]+", cambia, t)
+
+
+def tipo(texto: str) -> str:
+    """Tipo de falla, síntoma o causa raíz de SAP como frase: «NO ACCIONA» → «No acciona»."""
+    t = str(texto)
+    return _TILDES.get(t, t.capitalize())
+
+
 def equipo(nombre: str) -> str:
-    """Nombre del equipo sin el código SAP entre corchetes, para los textos."""
-    return re.sub(r"\s*\[[^\]]*\]\s*$", "", str(nombre)) or str(nombre)
+    """Nombre del equipo para textos y gráficos: sin el código SAP entre corchetes y en escritura normal."""
+    return legible(re.sub(r"\s*\[[^\]]*\]\s*$", "", str(nombre)) or str(nombre))
 
 
 def tendencia(actual: float, anterior: float | None) -> tuple[str, str, float]:
@@ -67,8 +108,8 @@ def resumen_ejecutivo(nombre: str, horizonte: int, inicio: pd.Timestamp, fin: pd
     tono, etiqueta, _ = tendencia(actual["fallas"], anterior["fallas"] if anterior else None)
     f_lo, f_hi = np.percentile(fallas, [lo, hi])
     h_lo, h_hi = np.percentile(horas, [lo, hi])
-    titular = (f"Entre {mes(inicio)} y {mes(fin)} se esperan **{num(fallas.mean())} fallas** y "
-               f"**{num(horas.mean())} horas de parada** en {nombre}.")
+    titular = (f"Entre {mes(inicio)} y {mes(fin)} se esperan **{cuanto(fallas.mean())} fallas** y "
+               f"**{cuanto(horas.mean())} horas de parada** en {nombre}.")
 
     if anterior:
         viene = (f"En los últimos 12 meses hubo {_frente(actual['fallas'], anterior['fallas'], 'fallas')} y "
@@ -84,12 +125,12 @@ def resumen_ejecutivo(nombre: str, horizonte: int, inicio: pd.Timestamp, fin: pd
         eq = rq.nlargest(3, "Horas esperadas")
         parte = eq["Horas esperadas"].sum() / max(rq["Horas esperadas"].sum(), 1e-9)
         concentra = (f"En los próximos {ventana} días, los equipos con más horas de parada esperadas son "
-                     + ", ".join(f"**{equipo(e)}** ({num(h, 1)} h)" for e, h in zip(eq["Equipo"], eq["Horas esperadas"]))
+                     + ", ".join(f"**{equipo(e)}** ({num(h, 1 if h >= .1 else 2)}\u00a0h)" for e, h in zip(eq["Equipo"], eq["Horas esperadas"]))
                      + f": suman el {pct(parte)} de las horas esperadas.")
     else:
         concentra = "No hay equipos en la selección."
     if causa:
-        concentra += f" En los avisos del último año, el grupo de causa más frecuente es **{causa[0].lower()}** ({pct(causa[1])})."
+        concentra += f" En los avisos del último año, el grupo de causa más frecuente es **{tipo(causa[0]).lower()}** ({pct(causa[1])})."
     bloques = [("Cómo viene", viene), ("Qué se espera", espera), ("Dónde se concentra", concentra)]
     return {"tono": tono, "etiqueta": etiqueta, "titular": titular, "bloques": bloques,
             "texto": "\n\n".join([titular, viene, espera, concentra])}
@@ -233,7 +274,7 @@ def lectura_equipos(rq: pd.DataFrame, ventana: int, n80: int, por_dia: float | N
         f"**Más probables de fallar en los próximos {ventana} días:** "
         f"{lista(probables, 'Prob. falla', pct)}.\n\n"
         f"**Más horas de parada esperadas** (fallas esperadas × horas por falla): "
-        f"{lista(impacto, 'Horas esperadas', lambda v: num(v, 1) + ' h')}.\n\n"
+        f"{lista(impacto, 'Horas esperadas', lambda v: num(v, 1 if v >= .1 else 2) + '\u00a0h')}.\n\n"
         f"Entre todos los equipos de la lista se esperan **{num(rq['Fallas esperadas'].sum(), 1)} fallas**{resto}. "
         f"En el historial, **{n80} de {num(len(rq))} equipos** reúnen el 80 % de las horas perdidas."
     )
@@ -251,14 +292,31 @@ def lectura_causas(df: pd.DataFrame) -> str:
     por_mes = (df.groupby(df["inicio"].dt.month).size() / veces).dropna()
     pico = int(por_mes.idxmax())
     texto = (
-        f"**{c}** reúne el **{pct(nc / total)}** de las fallas del historial; dentro de ese grupo el síntoma más común es "
-        f"**{sint.index[0]}**. "
+        f"**{tipo(c)}** reúne el **{pct(nc / total)}** de las fallas del historial; dentro de ese grupo el síntoma más común es "
+        f"**{tipo(sint.index[0]).lower()}**. "
     )
     if horas.index[0] != c:
-        texto += f"En horas de parada, en cambio, pesa más **{horas.index[0]}**: tiene menos avisos, pero cada uno detiene más tiempo. "
+        texto += f"En horas de parada, en cambio, pesa más **{tipo(horas.index[0]).lower()}**: tiene menos avisos, pero cada uno detiene más tiempo. "
     texto += (f"Por época del año, **{MESES[pico - 1]}** es el mes con más fallas en promedio "
               f"({num(por_mes.max(), 1)} frente a {num(por_mes.mean(), 1)} de un mes típico).")
     return texto
+
+
+def lectura_tipo(df: pd.DataFrame, causa: str, corte: pd.Timestamp, periodo: str) -> str:
+    """Explicación de un tipo de falla: cuánto pesa, cómo se presenta, qué causa raíz se registra y cómo viene."""
+    d = df[df["causa"] == causa]
+    if d.empty:
+        return "No hay avisos de este tipo en el período elegido."
+    n, h = len(d), d["duracion_h"].sum()
+    sint, raiz = d["sintoma"].value_counts(), d["detalle_causa"].value_counts()
+    por_falla, general = h / n, df["duracion_h"].sum() / len(df)
+    dif = por_falla / general - 1 if general else 0
+    frente = ("casi lo mismo que el promedio de todas las fallas" if abs(dif) < .05 else
+              f"{pct(abs(dif))} {'más' if dif > 0 else 'menos'} que el promedio de todas las fallas")
+    return (f"**{tipo(causa)}** suma **{num(n)} fallas** ({pct(n / len(df))} del total) y **{num(h)} horas de parada** "
+            f"({pct(h / max(df['duracion_h'].sum(), 1e-9))}) en {periodo}. Cada una detiene en promedio **{num(por_falla, 1)}\u00a0h**, {frente}.\n\n"
+            f"El síntoma más registrado es **{tipo(sint.index[0]).lower()}** ({num(sint.iloc[0])} avisos, {pct(sint.iloc[0] / n)}) y la causa raíz "
+            f"más anotada en SAP, **{tipo(raiz.index[0]).lower()}** ({num(raiz.iloc[0])}, {pct(raiz.iloc[0] / n)}).")
 
 
 def lectura_comparativo(comp: pd.DataFrame) -> str:

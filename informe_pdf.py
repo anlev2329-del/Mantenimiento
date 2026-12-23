@@ -16,6 +16,7 @@ from fpdf import FPDF
 from fpdf.fonts import FontFace
 from matplotlib.colors import LinearSegmentedColormap
 
+import narrativa as nv
 from narrativa import num, pct
 
 # ── Identidad visual ───────────────────────────────────────────────────────
@@ -45,7 +46,7 @@ plt.rcParams.update({
     "font.family": "DejaVu Sans", "font.size": 8.5, "axes.edgecolor": BORDE, "axes.labelcolor": GRIS_T,
     "axes.titlesize": 10, "axes.titleweight": "bold", "axes.titlecolor": NAVY, "axes.titlelocation": "left",
     "axes.spines.top": False, "axes.spines.right": False, "axes.grid": True, "grid.color": "#dfe5ec",
-    "grid.linestyle": (0, (2, 3)), "grid.linewidth": 0.7, "xtick.color": GRIS_T, "ytick.color": GRIS_T,
+    "grid.linestyle": "-", "grid.linewidth": 0.6, "xtick.color": GRIS_T, "ytick.color": GRIS_T,
     "xtick.major.size": 0, "ytick.major.size": 0, "legend.frameon": False, "legend.fontsize": 7.5,
     "figure.facecolor": "white", "axes.facecolor": "white", "savefig.dpi": 220,
 })
@@ -100,8 +101,8 @@ def graf_trayectorias(mensual: pd.DataFrame, meses: pd.DatetimeIndex, matriz: np
     if mes_en_curso:
         ax.plot([mes_en_curso["mes"]], [mes_en_curso[col]], "D", ms=5, mfc="white", mec=NAVY, mew=1.4,
                 label="Mes en curso (hasta hoy)")
-    ax.plot(x, [ancla_y, *matriz.mean(0)], color="#111", lw=1.8, ls=(0, (4, 3)), marker="o", ms=3.6,
-            mfc="white", mec="#111", mew=1.2, label="Promedio de los escenarios")
+    ax.plot(x, [ancla_y, *matriz.mean(0)], color=AZUL, lw=2.2, ls=(0, (4, 2)), marker="o", ms=4,
+            mfc=AZUL, mec="white", mew=.9, label="Promedio de los escenarios")
     ax.text(ancla_x + pd.Timedelta(days=8), 0.97, f"Proyección {_mes(meses[0])} – {_mes(meses[-1])}",
             transform=ax.get_xaxis_transform(), va="top", fontsize=7.5, fontweight="bold", color=NAVY)
     techo = max(matriz[elegidos].max(), hist[col].max()) * 1.06
@@ -138,9 +139,11 @@ def graf_pareto(rq: pd.DataFrame) -> io.BytesIO:
     top = rq.sort_values("Horas parada", ascending=False)
     acum = (top["Horas parada"].cumsum() / max(top["Horas parada"].sum(), 1e-9)).head(15).to_numpy()[::-1]
     top = top.head(15).iloc[::-1]
-    nombres = [e if len(e) <= 42 else e[:40] + "…" for e in top["Equipo"]]
+    nombres = [e if len(e) <= 42 else e[:40] + "…" for e in top["Equipo"].map(nv.equipo)]
+    pos = np.arange(len(top))
     fig, ax = plt.subplots(figsize=(7.6, 3.9))
-    ax.barh(nombres, top["Horas parada"], color=AZUL, height=0.62)
+    ax.barh(pos, top["Horas parada"], color=AZUL, height=0.6)
+    ax.set_yticks(pos, nombres)
     for y, (v, a) in enumerate(zip(top["Horas parada"], acum)):
         ax.text(v, y, f"  {num(v)} h", va="center", fontsize=7, color=NAVY, fontweight="bold")
         ax.text(1.0, y, pct(a), va="center", ha="right", fontsize=7, color=GRIS_T, transform=ax.get_yaxis_transform())
@@ -152,6 +155,7 @@ def graf_pareto(rq: pd.DataFrame) -> io.BytesIO:
 
 def graf_causas(df: pd.DataFrame) -> io.BytesIO:
     g = df.groupby("causa").agg(fallas=("inicio", "size"), horas=("duracion_h", "sum")).sort_values("fallas")
+    g.index = g.index.map(nv.tipo)
     fig, (a1, a2) = plt.subplots(1, 2, figsize=(7.6, 2.9), sharey=True)
     a1.barh(g.index, g["fallas"], color=AZUL, height=0.65)
     a2.barh(g.index, g["horas"], color=TEAL, height=0.65)
@@ -253,7 +257,7 @@ class Informe(FPDF):
         self.add_font("dv", "I", str(FUENTES / "DejaVuSans-Oblique.ttf"))
         self.add_font("dv", "BI", str(FUENTES / "DejaVuSans-BoldOblique.ttf"))
         self.set_title(titulo)
-        self.set_author("Pronóstico de fallas · Monte Carlo")
+        self.set_author("Pronóstico de fallas")
         self.alias_nb_pages("{nb}")
 
     # cabecera y pie de las páginas interiores
@@ -378,8 +382,8 @@ def generar(c: dict, secciones: list[str]) -> bytes:
     if "kpi" in secciones:
         pdf.titulo("Indicadores clave", f"Pronóstico a {hz} meses; los tres últimos se miden en: {c['periodo'].lower()}")
         pdf.kpis([
-            ("Fallas esperadas", num(tot_f.mean()), f"Rango {num(np.percentile(tot_f, lo))}–{num(np.percentile(tot_f, hi))}"),
-            ("Horas de parada", f"{num(tot_h.mean())} h", f"Rango {num(np.percentile(tot_h, lo))}–{num(np.percentile(tot_h, hi))} h"),
+            ("Fallas esperadas", nv.cuanto(tot_f.mean()), f"Rango {num(np.percentile(tot_f, lo))}–{num(np.percentile(tot_f, hi))}"),
+            ("Horas de parada", f"{nv.cuanto(tot_h.mean())} h", f"Rango {num(np.percentile(tot_h, lo))}–{num(np.percentile(tot_h, hi))} h"),
             ("Una falla cada", f"{num(an.mtbf_h / 24, 1)} d", f"MTBF {num(an.mtbf_h, 1)} h"),
             ("Cada falla detiene", f"{num(an.mttr_h, 1)} h", "MTTR"),
             ("Disponibilidad por fallas", pct(an.disponibilidad, 1), "Tiempo calendario"),
@@ -417,7 +421,8 @@ def generar(c: dict, secciones: list[str]) -> bytes:
         pdf.titulo("Riesgo por equipo", f"Probabilidad y número esperado de fallas en los próximos {c['ventana']} días")
         pdf.recuadro(c["lectura_equipos"])
         tb = rq.head(15)[["Equipo", "Prob. falla", "Fallas esperadas", "Horas esperadas", "Días sin falla", "MTTR (h)", "Causa principal"]].copy()
-        tb["Equipo"] = tb["Equipo"].map(lambda e: e if len(e) <= 44 else e[:42] + "…")
+        tb["Equipo"] = tb["Equipo"].map(nv.legible).map(lambda e: e if len(e) <= 44 else e[:42] + "…")
+        tb["Causa principal"] = tb["Causa principal"].map(nv.tipo)
         tb["Prob. falla"] = tb["Prob. falla"].map(pct)
         tb["Fallas esperadas"] = tb["Fallas esperadas"].map(lambda v: num(v, 2))
         tb["Horas esperadas"] = tb["Horas esperadas"].map(lambda v: f"{num(v, 1)} h")

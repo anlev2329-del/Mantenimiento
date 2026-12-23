@@ -20,13 +20,15 @@ import streamlit as st
 from plotly.subplots import make_subplots
 
 import informe_pdf as ip
+import informe_ppt as ippt
+import marca
 import motor_fallas as mf
 import narrativa as nv
 from narrativa import num, pct
 
 st.set_page_config(
-    page_title="Pronóstico de fallas",
-    page_icon=":material/precision_manufacturing:",
+    page_title=marca.PRODUCTO,
+    page_icon=marca.imagen(64),
     layout="wide",
     initial_sidebar_state="auto",
 )
@@ -37,6 +39,8 @@ AMBAR, ROJO, VERDE, GRIS, MORADO = "#c77700", "#c0392b", "#2f8f6b", "#7a8794", "
 FONDO = "#f3f6f9"   # superficie de las tarjetas
 SECUENCIA = [AZUL, AMBAR, TEAL, MORADO]   # orden validado para daltonismo; de la quinta serie en adelante, «Otros» en gris
 COLOR_DIST = {"Weibull": AZUL, "Exponencial": AMBAR, "Gamma": TEAL, "Lognormal": MORADO}
+AZUL_CLARO = "#a9c8ea"   # barras de contexto
+MENOS, MAS = "#0f8292", "#b93424"   # menos / más que lo típico, igual que en la escala de escenarios
 TONO_COLOR = {"success": VERDE, "warning": AMBAR, "error": ROJO, "info": AZUL}
 PLANTA = "Planta completa"
 URL_PUBLICA = "https://pronostico-fallas.vercel.app"
@@ -73,8 +77,8 @@ st.markdown(
     /* ---------- Encabezado ---------- */
     .cab {background: #fff; border: 1px solid #c8d1dc; border-radius: 8px; padding: 12px 22px 0; margin: 2px 0 14px;
           box-shadow: 0 1px 2px rgba(29,45,62,.08);}
-    .migas {font-size: .78rem; color: #6a7d91;}
-    .migas span {margin: 0 6px; color: #a3b1c0;}
+    .pie {display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 34px; padding-top: 12px;
+          border-top: 1px solid #c8d1dc; font-size: .72rem; color: #6a7d91;}
     .cab-fila {display: flex; align-items: flex-start; gap: 16px; margin: 3px 0 12px;}
     .cab-t {font-size: 1.45rem; font-weight: 600; color: #1d2d3e; line-height: 1.25;}
     .cab-estado {margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: .86rem; color: #3d5166;
@@ -154,7 +158,7 @@ st.markdown(
     /* ---------- Barra lateral ---------- */
     .marca {padding: 2px 0 14px; border-bottom: 1px solid #364c63; margin-bottom: 8px;}
     .marca .n1 {font-size: 1.05rem; font-weight: 600; color: #fff; line-height: 1.2;}
-    .marca .n2 {font-size: .78rem; color: #9fb4c9; margin-top: 2px;}
+    .marca .n2 {display: flex; align-items: center; gap: 6px; font-size: .72rem; color: #8fa5ba; margin-top: 5px;}
     .paso {margin: 18px 0 6px; padding-bottom: 6px; font-weight: 600; color: #fff; font-size: .86rem;
            border-bottom: 1px solid #364c63;}
     .qr {background: #fff; border-radius: 6px; padding: 8px; text-align: center; margin-bottom: 8px;}
@@ -165,7 +169,7 @@ st.markdown(
       .cab {padding: 10px 14px 0;}
       .cab-fila {flex-wrap: wrap; gap: 8px;}
       .cab-t {font-size: 1.15rem;}
-      .migas, .facetas div:nth-child(4) {display: none;}
+      .facetas div:nth-child(4) {display: none;}
       .facetas b {font-size: .8rem;}
       .cab-estado {font-size: .78rem; padding: 4px 10px;}
       .cab-estado {margin-left: 0; white-space: normal;}
@@ -237,42 +241,48 @@ def _partir(texto: str, ancho: int = 36) -> str:
     return "<br>".join([*lineas, actual])
 
 
-def estilo(fig: go.Figure, alto: int = 400, titulo: str | None = None) -> go.Figure:
-    """Estilo corporativo común a todos los gráficos."""
-    if MOVIL:
-        n_lineas = len(_partir(titulo).split("<br>")) if titulo else 0
-        fig.update_layout(
-            height=int(min(alto, 520) * 0.85) + 18 * max(n_lineas - 1, 0),
-            title=dict(text=f"<b>{_partir(titulo)}</b>", x=0.02, xanchor="left",
-                       font=dict(size=13, family=FUENTE_TITULO, color=NAVY)) if titulo else None,
-            margin=dict(l=4, r=8, t=(30 + 18 * n_lineas) if titulo else 16, b=26),
-            font=dict(family=FUENTE, size=10.5, color="#3d5166"),
-            paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-            legend=dict(orientation="h", yanchor="top", y=-0.18, x=0, font=dict(size=10), bgcolor="rgba(0,0,0,0)"),
-            hoverlabel=dict(namelength=-1, bgcolor="#1d2d3e", bordercolor="#1d2d3e",
-                            font=dict(family=FUENTE, color="#ffffff", size=11)),
-            separators=",.", dragmode=False,
-        )
-        fig.update_xaxes(gridcolor="rgba(29,45,62,0.10)", griddash="dot", linecolor="#9aa9b9", zeroline=False,
-                         title_font=dict(size=10, color="#556b82"), ticks="", tickfont=dict(size=9.5))
-        fig.update_yaxes(gridcolor="rgba(29,45,62,0.10)", griddash="dot", linecolor="#9aa9b9", zeroline=False,
-                         title_font=dict(size=10, color="#556b82"), ticks="", tickfont=dict(size=9.5))
-        return fig
+def estilo(fig: go.Figure, alto: int = 400, titulo: str | None = None, sub: str | None = None, medio: bool = False) -> go.Figure:
+    """Estilo común a todos los gráficos: título, subtítulo que explica qué se ve, leyenda arriba y rejilla discreta."""
+    con_nombre = [t for t in fig.data if t.name and t.showlegend is not False]
+    leyenda = fig.layout.showlegend is not False and len(con_nombre) >= 2
+    n_tit = n_sub = 0
+    if titulo:
+        titulo = _partir(titulo, 40) if MOVIL else titulo
+        n_tit = titulo.count("<br>") + 1
+    if sub:
+        sub = _partir(sub, 50 if MOVIL else 64 if medio else 140)
+        n_sub = sub.count("<br>") + 1
+    t_tit, t_sub = (13.5, 11) if MOVIL else (15.5, 12.5)
+    arriba = 22 + n_tit * t_tit * 1.35 + n_sub * t_tit * 1.3 + (12 if titulo else 4)
+    if leyenda and not MOVIL:
+        arriba += 28
     fig.update_layout(
-        height=alto,
-        title=dict(text=f"<b>{titulo}</b>", x=0.01, xanchor="left",
-                   font=dict(size=14.5, family=FUENTE_TITULO, color=NAVY)) if titulo else None,
-        margin=dict(l=16, r=20, t=56 if titulo else 20, b=24),
-        font=dict(family=FUENTE, size=12, color="#3d5166"),
+        height=int(min(alto, 520) * 0.88 + (n_sub * 14 if MOVIL else 0)) if MOVIL else alto,
+        margin=dict(l=8, r=10, t=arriba, b=26) if MOVIL else dict(l=20, r=24, t=arriba, b=24),
+        font=dict(family=FUENTE, size=10.5 if MOVIL else 12.5, color="#3d5166"),
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-        legend=dict(orientation="h", yanchor="top", y=-0.14, x=0, font=dict(size=12), bgcolor="rgba(0,0,0,0)"),
-        hoverlabel=dict(namelength=-1, bgcolor="#1d2d3e", bordercolor="#1d2d3e", font=dict(family=FUENTE, color="#ffffff", size=12)),
-        separators=",.",
+        legend=dict(orientation="h", bgcolor="rgba(0,0,0,0)", font=dict(size=10.5 if MOVIL else 12, color="#3d5166"),
+                    **(dict(yanchor="top", y=-0.14, x=0) if MOVIL else
+                       dict(xref="container", yref="container", xanchor="left", x=16 / 1000, yanchor="top",
+                            y=1 - (arriba - 32) / alto))),
+        hoverlabel=dict(namelength=-1, bgcolor=NAVY, bordercolor=NAVY, font=dict(family=FUENTE, color="#ffffff", size=11 if MOVIL else 12.5)),
+        separators=",.", **(dict(dragmode=False) if MOVIL else {}),
     )
-    fig.update_xaxes(gridcolor="rgba(29,45,62,0.10)", griddash="dot", linecolor="#9aa9b9", zeroline=False,
-                     title_font=dict(size=11.5, color="#556b82"), ticks="")
-    fig.update_yaxes(gridcolor="rgba(29,45,62,0.10)", griddash="dot", linecolor="#9aa9b9", zeroline=False,
-                     title_font=dict(size=11.5, color="#556b82"), ticks="")
+    if titulo:
+        fig.update_layout(title=dict(
+            text=f"<b>{titulo}</b>" + (f"<br><span style='font-size:{t_sub}px;color:#556b82'>{sub}</span>" if sub else ""), x=0, xanchor="left", xref="container", yref="container", y=1, yanchor="top",
+            pad=dict(l=12 if MOVIL else 20, t=24), font=dict(size=t_tit, family=FUENTE_TITULO, color=NAVY)))
+    ejes = dict(gridcolor="#dde4eb", griddash="solid", gridwidth=1, linecolor="#b3c0cd", zeroline=False, ticks="",
+                title_font=dict(size=10 if MOVIL else 12, color="#556b82"), tickfont=dict(size=9.5 if MOVIL else 12, color="#556b82"))
+    fig.update_xaxes(**ejes)
+    fig.update_yaxes(**{**ejes, "showline": False, "ticklabelstandoff": 6})
+    return fig
+
+
+def barras_h(fig: go.Figure) -> go.Figure:
+    """Barras horizontales con su valor al final: sin ejes ni rejilla que compitan con la cifra."""
+    fig.update_xaxes(visible=False)
+    fig.update_yaxes(showgrid=False, showline=False, ticklabelstandoff=8, tickfont=dict(size=10 if MOVIL else 12, color="#2c3e52"))
     return fig
 
 
@@ -416,8 +426,8 @@ def comparar(df: pd.DataFrame, corte: pd.Timestamp, cfg: dict, inicios: dict, lo
 # ── Barra lateral (contenedores en orden de presentación) ──────────────────
 
 with st.sidebar:
-    st.markdown("<div class='marca'><div class='n1'>Pronóstico de fallas</div>"
-                "<div class='n2'>Mantenimiento · Confiabilidad</div></div>", unsafe_allow_html=True)
+    st.markdown(f"<div class='marca'><div class='n1'>{marca.PRODUCTO}</div>"
+                f"<div class='n2'>{marca.svg(14)}{marca.NOMBRE}</div></div>", unsafe_allow_html=True)
     st.toggle("Vista para celular", key="movil", help="Gráficos y tarjetas adaptados a pantallas angostas. "
               "Se activa sola al abrir la aplicación desde un teléfono.")
     caja_alcance = st.container()
@@ -551,7 +561,7 @@ nombre = PLANTA if proceso == PLANTA else f"{proceso} · {mf.NOMBRES_PROCESO.get
 if equipos:
     nombre += f" ({len(equipos)} equipo{'s' if len(equipos) > 1 else ''})"
 if causas:
-    nombre += f" · fallas {', '.join(c.lower() for c in causas)}"
+    nombre += f" · fallas {', '.join(nv.tipo(c).lower() for c in causas)}"
 causa_12 = unidad.loc[unidad["inicio"] > CORTE - pd.Timedelta(days=365), "causa"].value_counts(normalize=True)
 res = nv.resumen_ejecutivo(
     nombre=proceso if proceso != PLANTA else "la planta", horizonte=horizonte, inicio=sim.meses[0], fin=sim.meses[-1],
@@ -567,8 +577,7 @@ facetas = [
     ("Simulación", f"{num(n_sim)} escenarios · {mf.METODOS[metodo].split(' (')[0]}"),
 ]
 st.markdown(
-    "<div class='cab'><div class='migas'>Mantenimiento<span>/</span>Confiabilidad<span>/</span>Pronóstico de fallas</div>"
-    f"<div class='cab-fila'><div class='cab-t'>{html.escape(nombre)}</div>"
+    f"<div class='cab'><div class='cab-fila'><div class='cab-t'>{html.escape(nombre)}</div>"
     f"<div class='cab-estado'><i style='background:{TONO_COLOR[tono]}'></i>Último año: {etiqueta}</div></div>"
     f"<div class='cab-l'>{_html(res['titular']).removeprefix('<p>').removesuffix('</p>')}</div>"
     f"<div class='facetas'>{''.join(f'<div><small>{k}</small><b>{v}</b></div>' for k, v in facetas)}</div></div>",
@@ -589,11 +598,11 @@ neutro = dict(delta_color="off", delta_arrow="off", border=True)
 with st.container(key="kpis"):
     k = st.columns(5)
 previo = lambda t: f"12 meses previos: {t}" if ant and base_ritmo == "reciente" else PERIODO
-k[0].metric("Fallas esperadas", num(tot_f.mean()),
+k[0].metric("Fallas esperadas", nv.cuanto(tot_f.mean()),
             f"Rango {confianza} %: {num(np.percentile(tot_f, LO))} a {num(np.percentile(tot_f, HI))}", **neutro,
             chart_data=reciente["fallas"].tolist(), chart_type="bar",
             help=f"Total pronosticado para los próximos {horizonte} meses. El minigráfico muestra las fallas reales de los últimos 24 meses.")
-k[1].metric("Horas de parada", f"{num(tot_h.mean())} h",
+k[1].metric("Horas de parada", f"{nv.cuanto(tot_h.mean())} h",
             f"Rango {confianza} %: {num(np.percentile(tot_h, LO))} a {num(np.percentile(tot_h, HI))}", **neutro,
             chart_data=reciente["horas"].round(1).tolist(), chart_type="bar",
             help=f"Tiempo total que el proceso estaría detenido por fallas en {horizonte} meses.")
@@ -660,18 +669,18 @@ def trayectorias(col: str, matriz: np.ndarray, titulo: str, unidad: str) -> go.F
     fig = make_subplots(rows=1, cols=1) if MOVIL else make_subplots(
         rows=1, cols=2, shared_yaxes=True, column_widths=[0.85, 0.15], horizontal_spacing=0.012)
     fin_x = meses[-1] + pd.Timedelta(days=15)
-    fig.add_vrect(x0=ancla_x, x1=fin_x, fillcolor=rgba(AZUL, 0.07), line_width=0, layer="below", row=1, col=1)
+    fig.add_vrect(x0=ancla_x, x1=fin_x, fillcolor=rgba(AZUL, 0.06), line_width=0, layer="below", row=1, col=1)
     fig.add_annotation(x=ancla_x, y=1, xref="x", yref="paper", xanchor="left", yanchor="top", showarrow=False,
                        text=f"<b>Proyección {etiqueta_mes(meses[0])} – {etiqueta_mes(meses[-1])}</b>",
                        font=dict(color=NAVY, size=10 if MOVIL else 13), xshift=4 if MOVIL else 8, yshift=-4)
 
     for i, r, c in zip(elegidos, rangos, colores):
         fig.add_scatter(x=x_tray, y=[ancla_y, *matriz[i]], mode="lines", line=dict(color=c, width=1),
-                        opacity=0.45, showlegend=False, row=1, col=1,
+                        opacity=0.34, showlegend=False, row=1, col=1,
                         hovertemplate=(f"Escenario del percentil {r * 100:.0f}<br>%{{x|%m/%Y}}: %{{y:,.0f}} {unidad}"
                                        f"<br>Total del período: {num(total[i])} {unidad}<extra></extra>"))
     fig.add_scatter(x=hist.index, y=hist[col], mode="lines", line=dict(color=NAVY, width=3), name="Real",
-                    hovertemplate=f"Real %{{x|%m/%Y}}: %{{y:,.0f}} {unidad}<extra></extra>", row=1, col=1)
+                    fill="tozeroy", fillcolor=rgba(NAVY, .05), hovertemplate=f"Real %{{x|%m/%Y}}: %{{y:,.0f}} {unidad}<extra></extra>", row=1, col=1)
     if an.mes_en_curso:
         m = an.mes_en_curso
         fig.add_scatter(x=[m["mes"]], y=[m[col]], mode="markers", name="Mes en curso (hasta hoy)",
@@ -680,12 +689,14 @@ def trayectorias(col: str, matriz: np.ndarray, titulo: str, unidad: str) -> go.F
                         row=1, col=1)
     for p in (LO, HI):
         fig.add_scatter(x=meses, y=np.percentile(matriz, p, axis=0), mode="lines", showlegend=False,
-                        line=dict(color=NAVY, width=1.4, dash="dot"),
+                        line=dict(color=NAVY, width=1.6, dash="2px,3px"),
                         hovertemplate=f"P{p} %{{x|%m/%Y}}: %{{y:,.0f}} {unidad}<extra></extra>", row=1, col=1)
     media = matriz.mean(0)
+    fig.add_scatter(x=x_tray, y=[ancla_y, *media], mode="lines", line=dict(color=FONDO, width=8), opacity=.85, showlegend=False,
+                    hoverinfo="skip", row=1, col=1)                      # borde claro para que el promedio resalte sobre los escenarios
     fig.add_scatter(x=x_tray, y=[ancla_y, *media], mode="lines+markers", name="Pronóstico para planear (media)",
-                    line=dict(color="#111111", width=2.5, dash="dash"),
-                    marker=dict(color=FONDO, size=8, line=dict(color="#111111", width=2)),
+                    line=dict(color=AZUL, width=3, dash="6px,4px"),
+                    marker=dict(color=AZUL, size=8, line=dict(color=FONDO, width=2)),
                     hovertemplate=f"Media %{{x|%m/%Y}}: %{{y:,.1f}} {unidad}<extra></extra>", row=1, col=1)
 
     ultimo = matriz[:, -1]
@@ -702,47 +713,37 @@ def trayectorias(col: str, matriz: np.ndarray, titulo: str, unidad: str) -> go.F
         estilo(fig, 470, titulo)
         fig.update_layout(hovermode="closest", margin=dict(l=4, r=8, t=26, b=34), showlegend=False)
         return fig
-    if np.allclose(ultimo % 1, 0):
-        paso = max(1, int(np.ceil((ultimo.max() - ultimo.min() + 1) / 25)))
-        bordes = np.arange(ultimo.min() - 0.5, ultimo.max() + paso + 0.5, paso)
-    else:
-        bordes = np.histogram_bin_edges(ultimo, bins=25)
-    conteo, bordes = np.histogram(ultimo, bins=bordes)
-    centros = (bordes[:-1] + bordes[1:]) / 2
-    pos = [(ultimo <= c).mean() for c in centros]
-    fig.add_bar(x=conteo, y=centros, orientation="h", width=(bordes[1] - bordes[0]) * 0.85,
-                marker_color=sample_colorscale(ESCALA_ESCENARIOS, pos), showlegend=False, row=1, col=2,
-                hovertemplate=f"%{{y:,.0f}} {unidad}: %{{x}} escenarios<extra></extra>")
-    if ultimo.std() > 0:
-        grilla = np.linspace(max(0, ultimo.min() - ultimo.std()), ultimo.max() + ultimo.std(), 200)
+    if ultimo.std() > 0:                                       # silueta suave, coloreada con la escala de los escenarios
+        grilla = np.linspace(0, min(ultimo.max() + ultimo.std(), techo), 110)
         dens = gaussian_kde(ultimo)(grilla)
-        fig.add_scatter(x=dens / dens.max() * conteo.max(), y=grilla, mode="lines", line=dict(color=NAVY, width=2),
-                        showlegend=False, hoverinfo="skip", row=1, col=2)
-    for v, txt in [(p_hi, f"P{HI}"), (p_lo, f"P{LO}")]:
-        fig.add_shape(type="line", xref="x2 domain", x0=0, x1=1, yref="y", y0=v, y1=v,
-                      line=dict(color=NAVY, width=1, dash="dot"))
-        fig.add_annotation(xref="x2 domain", x=1, y=v, yref="y", text=f"<b>{txt}</b>", showarrow=False,
-                           xanchor="right", yanchor="bottom", font=dict(size=11, color=NAVY))
+        dens = dens / dens.max()
+        pos = np.array([(ultimo <= g).mean() for g in grilla])
+        fig.add_bar(x=dens, y=grilla, orientation="h", width=(grilla[1] - grilla[0]) * 1.03, marker=dict(
+                        color=sample_colorscale(ESCALA_ESCENARIOS, list(pos)), line_width=0), opacity=.8, showlegend=False, row=1, col=2,
+                    customdata=pos, hovertemplate=f"%{{customdata:.0%}} de los escenarios termina en %{{y:,.0f}} {unidad} o menos<extra></extra>")
+        fig.add_scatter(x=dens, y=grilla, mode="lines", line=dict(color=NAVY, width=1.8), showlegend=False, hoverinfo="skip", row=1, col=2)
+    for v, txt, tr in [(p_hi, f"P{HI}", "dot"), (ultimo.mean(), "Promedio", "solid"), (p_lo, f"P{LO}", "dot")]:
+        fig.add_shape(type="line", xref="x2 domain", x0=0, x1=1.05, yref="y", y0=v, y1=v, line=dict(color=NAVY, width=1.2, dash=tr))
+        fig.add_annotation(xref="x2 domain", x=1.07, y=v, yref="y", text=f"{txt}<br><b>{num(v)}{' h' if unidad == 'h' else ''}</b>",
+                           showarrow=False, xanchor="left", yanchor="middle", align="left", font=dict(size=12, color=NAVY))
     fig.add_annotation(xref="x2 domain", x=0, yref="paper", y=1.0, yanchor="bottom", xanchor="left", showarrow=False,
-                       text=f"<b>Distribución {etiqueta_mes(meses[-1])}</b>", font=dict(size=12, color=NAVY))
-    fig.add_annotation(xref="x2 domain", x=0, yref="paper", y=-0.1, yanchor="top", xanchor="left", showarrow=False,
-                       text=f"<b>IC {confianza} %: {num(p_lo)} – {num(p_hi)} {unidad}</b>", font=dict(size=12, color=NAVY))
+                       text=f"<b>Dónde termina {etiqueta_mes(meses[-1])}</b>", font=dict(size=12, color=NAVY))
 
     ticks = pd.date_range(hist.index[0], meses[-1], freq="4MS")
     fig.update_xaxes(tickvals=ticks, ticktext=[etiqueta_mes(t) for t in ticks], showgrid=False,
                      range=[hist.index[0] - pd.Timedelta(days=10), fin_x], row=1, col=1)
     fig.update_xaxes(visible=False, row=1, col=2)
-    fig.update_yaxes(range=[0, techo], ticksuffix=f" {unidad}" if unidad == "h" else "", gridcolor=rgba(GRIS, 0.2),
-                     griddash="dot", zeroline=True, row=1, col=1)
+    fig.update_yaxes(range=[0, techo], ticksuffix=f" {unidad}" if unidad == "h" else "", row=1, col=1)
     estilo(fig, 520, titulo)
-    fig.update_layout(hovermode="closest", bargap=0, margin=dict(l=10, r=40, t=34, b=44), showlegend=False)
+    fig.update_xaxes(visible=False, row=1, col=2); fig.update_yaxes(showgrid=False, row=1, col=2)
+    fig.update_layout(hovermode="closest", bargap=0, margin=dict(l=20, r=82, t=38, b=34), showlegend=False)
     return fig
 
 
 def leyenda_trayectorias() -> None:
     items = [
         (f"background:{NAVY};height:4px", "Real"),
-        ("background:repeating-linear-gradient(90deg,#111 0 6px,transparent 6px 10px)", "Promedio de los escenarios"),
+        (f"background:repeating-linear-gradient(90deg,{AZUL} 0 6px,transparent 6px 10px)", "Promedio de los escenarios"),
         (f"background:repeating-linear-gradient(90deg,{NAVY} 0 2px,transparent 2px 5px);height:2px", f"Rango de {confianza} % de cada mes"),
         ("background:linear-gradient(90deg," + ",".join(c for _, c in ESCALA_ESCENARIOS) + ")",
          "Escenarios: de menos a más en todo el período"),
@@ -755,48 +756,107 @@ def leyenda_trayectorias() -> None:
 
 def evolucion(col: str, matriz: np.ndarray, unidad: str) -> go.Figure:
     """Acumulado móvil de 12 meses: el pasado real y su continuación según el pronóstico."""
-    real = an.mensual.loc[~an.mensual["parcial"], col]
-    movil = real.rolling(12).sum().dropna().tail(24 if MOVIL else 48)
-    previos = np.tile(real.tail(11).to_numpy(dtype=float), (len(matriz), 1))
-    acum = np.cumsum(np.hstack([np.zeros((len(matriz), 1)), previos, matriz]), axis=1)
-    futuro = acum[:, 12:] - acum[:, :-12]
+    movil, media, bandas = mf.evolucion_12m(an.mensual, matriz, col, (LO, 25, 75, HI))
+    movil = movil.tail(24 if MOVIL else 48)
     x = [movil.index[-1], *sim.meses]
     curva = lambda v: [movil.iloc[-1], *v]
-    lo_, hi_ = np.percentile(futuro, [LO, HI], axis=0)
     fig = go.Figure()
-    fig.add_scatter(x=x, y=curva(hi_), mode="lines", line=dict(width=0), showlegend=False, hoverinfo="skip")
-    fig.add_scatter(x=x, y=curva(lo_), mode="lines", line=dict(width=0), fill="tonexty", fillcolor=rgba(AZUL, .18),
-                    name=f"Rango de {confianza} %", hoverinfo="skip")
-    fig.add_scatter(x=x, y=curva(futuro.mean(0)), mode="lines", name="Pronóstico (promedio)",
-                    line=dict(color=AZUL, width=2.5, dash="dash"), customdata=np.stack([curva(lo_), curva(hi_)], axis=-1),
+    for a, b, alfa, nom_b in [(LO, HI, .13, f"Rango de {confianza} %"), (25, 75, .20, "Mitad central de los escenarios")]:
+        fig.add_scatter(x=x, y=curva(bandas[b]), mode="lines", line=dict(width=0), showlegend=False, hoverinfo="skip")
+        fig.add_scatter(x=x, y=curva(bandas[a]), mode="lines", line=dict(width=0), fill="tonexty", fillcolor=rgba(AZUL, alfa),
+                        name=nom_b, hoverinfo="skip")
+    fig.add_scatter(x=movil.index, y=movil, mode="lines", name="Real", line=dict(color=NAVY, width=3), fill="tozeroy",
+                    fillcolor=rgba(NAVY, .05), hovertemplate=f"12 meses hasta %{{x|%m/%Y}}: %{{y:,.0f}} {unidad}<extra></extra>")
+    fig.add_scatter(x=x, y=curva(media), mode="lines", name="Pronóstico (promedio)", line=dict(color=AZUL, width=3, dash="6px,4px"),
+                    customdata=np.stack([curva(bandas[LO]), curva(bandas[HI])], axis=-1),
                     hovertemplate=f"%{{x|%m/%Y}}: %{{y:,.0f}} {unidad} (%{{customdata[0]:,.0f}} a %{{customdata[1]:,.0f}})<extra></extra>")
-    fig.add_scatter(x=movil.index, y=movil, mode="lines", name="Real", line=dict(color=NAVY, width=3),
-                    hovertemplate=f"12 meses hasta %{{x|%m/%Y}}: %{{y:,.0f}} {unidad}<extra></extra>")
-    for xx, yy, anc, col_t in [(movil.index[-1], movil.iloc[-1], "bottom", NAVY), (x[-1], futuro[:, -1].mean(), "bottom", AZUL)]:
-        fig.add_scatter(x=[xx], y=[yy], mode="markers+text", marker=dict(size=9, color=col_t, line=dict(color=FONDO, width=2)),
-                        text=[f"<b>{num(yy)}</b>"], textposition="top center", textfont=dict(color=NAVY, size=12),
-                        showlegend=False, hoverinfo="skip", cliponaxis=False)
+    fig.add_scatter(x=[movil.index[-1]], y=[movil.iloc[-1]], mode="markers+text", text=[f"<b>{num(movil.iloc[-1])}</b>"],
+                    textposition="top center", textfont=dict(color=NAVY, size=13), showlegend=False, hoverinfo="skip", cliponaxis=False,
+                    marker=dict(size=10, color=NAVY, line=dict(color=FONDO, width=2)))
+    fig.add_scatter(x=[x[-1]] * 3, y=[bandas[HI][-1], media[-1], bandas[LO][-1]], mode="markers+text", showlegend=False, hoverinfo="skip",
+                    text=[f"  {num(bandas[HI][-1])}", f"<b>{num(media[-1])}</b>", f"  {num(bandas[LO][-1])}"], textposition="middle right", cliponaxis=False,
+                    textfont=dict(color=NAVY, size=[11.5, 13, 11.5]), marker=dict(size=[0, 10, 0], color=AZUL, line=dict(color=FONDO, width=2)))
     marcas = pd.date_range(movil.index[0], x[-1], freq="6MS")
-    fig.update_xaxes(tickvals=marcas, ticktext=[etiqueta_mes(t) for t in marcas], showgrid=False)
-    fig.update_yaxes(rangemode="tozero")
-    estilo(fig, 360, f"{'Fallas' if col == 'fallas' else 'Horas de parada'} acumuladas en cada ventana de 12 meses")
-    fig.update_layout(hovermode="closest")
+    fig.update_xaxes(tickvals=marcas, ticktext=[etiqueta_mes(t) for t in marcas], showgrid=False,
+                     range=[movil.index[0], x[-1] + pd.Timedelta(days=75 if MOVIL else 50)])
+    fig.update_yaxes(rangemode="tozero", nticks=6)
+    estilo(fig, 400, f"{'Fallas' if col == 'fallas' else 'Horas de parada'} acumuladas en 12 meses",
+           "Cada punto suma los 12 meses anteriores: quita el ruido de un mes a otro y deja ver hacia dónde va")
+    fig.update_layout(hovermode="closest", legend_traceorder="reversed")
     return fig
 
 
-def histograma(valores: np.ndarray, titulo: str, eje: str, color: str) -> go.Figure:
-    fig = go.Figure(go.Histogram(x=valores, nbinsx=50, marker_color=rgba(color, 0.55),
-                                 marker_line=dict(color=color, width=0.5),
-                                 hovertemplate="%{x}<br>%{y} escenarios<extra></extra>"))
-    for p, c, d, txt, xa, ya in [(LO, GRIS, "dash", "Bajo", "right", 1.0), (50, NAVY, "solid", "Central", "center", 1.075),
-                                 (HI, GRIS, "dash", "Alto", "left", 1.0)]:
-        v = np.percentile(valores, p)
-        fig.add_vline(x=v, line=dict(color=c, dash=d, width=2))
-        fig.add_annotation(x=v, y=ya, yref="paper", xanchor=xa, yanchor="bottom", showarrow=False,
-                           text=f"<b>{txt}: {num(v)}</b>", font=dict(color=NAVY, size=12))
-    fig.update_layout(xaxis_title=eje, yaxis_title="Número de escenarios", showlegend=False, bargap=0.05)
-    estilo(fig, 370, titulo)
-    fig.update_layout(margin=dict(t=92), title_y=0.97)
+def histograma(valores: np.ndarray, titulo: str, eje: str, suf: str = "") -> go.Figure:
+    """Distribución de un total: las barras dentro del rango van en azul y las de fuera, en claro."""
+    p_lo, p_med, p_hi = np.percentile(valores, [LO, 50, HI])
+    conteo, bordes = np.histogram(valores, bins=40)
+    centros = (bordes[:-1] + bordes[1:]) / 2
+    fig = go.Figure(go.Bar(x=centros, y=conteo / conteo.sum(), width=(bordes[1] - bordes[0]) * .88, marker_cornerradius=2, showlegend=False,
+                           marker_color=[AZUL if p_lo <= c <= p_hi else AZUL_CLARO for c in centros],
+                           hovertemplate=f"Cerca de %{{x:,.0f}}{suf}: %{{y:.1%}} de los escenarios<extra></extra>"))
+    for v, txt, anc in [(p_lo, f"P{LO}", "right"), (p_med, "Centro", "center"), (p_hi, f"P{HI}", "left")]:
+        fig.add_vline(x=v, line=dict(color=NAVY, width=1.5, dash="solid" if anc == "center" else "dot"))
+        fig.add_annotation(x=v, y=1, yref="paper", xanchor=anc, yanchor="bottom", showarrow=False, text=f"{txt} <b>{num(v)}{suf}</b>",
+                           font=dict(color=NAVY, size=12))
+    fig.update_layout(xaxis_title=eje, yaxis=dict(visible=False))
+    estilo(fig, 380, titulo, f"En azul, el {confianza} % de los escenarios: de {num(p_lo)} a {num(p_hi)}{suf}", medio=True)
+    fig.update_xaxes(showgrid=False)
+    fig.update_layout(margin_t=fig.layout.margin.t + 24)
+    return fig
+
+
+def mapa_causas(df: pd.DataFrame, metrica: str, periodo: str) -> go.Figure:
+    """Tipo de falla (centro) → síntoma → causa raíz. Un clic acerca una rama; otro en el centro regresa."""
+    d = df[["causa", "sintoma", "detalle_causa", "duracion_h"]].copy()
+    d["v"] = d["duracion_h"].fillna(0) if metrica == "horas" else 1.0
+    orden = df["causa"].value_counts().index.tolist()            # el color sigue al tipo, sin importar la medida
+
+    def principales(campo: str, por: list[str], n: int) -> pd.Series:
+        rango = d.groupby([*por, campo])["v"].sum().groupby(level=list(range(len(por)))).rank(ascending=False, method="first")
+        puesto = pd.MultiIndex.from_frame(d[[*por, campo]]).map(rango)
+        return d[campo].where(np.asarray(puesto, dtype=float) <= n, "Otros")
+    d["sintoma"] = principales("sintoma", ["causa"], 6)
+    d["detalle_causa"] = principales("detalle_causa", ["causa", "sintoma"], 4)
+    tono = {c: SECUENCIA[k] if k < 4 else ["#66747f", "#87939d", "#a5afb8"][min(k - 4, 2)] for k, c in enumerate(orden)}
+
+    def aclarar(c: str, f: float) -> str:
+        r = [int(c[j:j + 2], 16) for j in (1, 3, 5)]
+        return "#" + "".join(f"{round(x + (247 - x) * f):02x}" for x in r)
+    total_n, total_h = len(d), d["duracion_h"].sum()
+    ids, etiq, padres, val, col, txt, ficha = [], [], [], [], [], [], []
+
+    def nodo(id_, nombre, padre, g, color, claro, rotulo_padre, base_padre):
+        n, h = len(g), g["duracion_h"].sum()
+        ids.append(id_); etiq.append(nombre); padres.append(padre); val.append(g["v"].sum()); col.append(color); txt.append(claro)
+        parte = g["v"].sum() / max(base_padre, 1e-9)
+        ficha.append(f"<b>{nombre}</b><br>{num(n)} falla{'s' if n != 1 else ''} · {num(h)} h de parada<br>"
+                     f"{pct(parte)} de {rotulo_padre}<br>Cada falla detiene {num(h / max(n, 1), 1)} h en promedio")
+    total_v = d["v"].sum()
+    unidad_t = "las horas" if metrica == "horas" else "las fallas"
+    centro = f"{num(total_h)} h" if metrica == "horas" else f"{num(total_n)} fallas"
+    ids.append("t"); etiq.append(centro); padres.append(""); val.append(total_v); col.append("#e3eaf1"); txt.append(NAVY)
+    ficha.append(f"<b>Todas las fallas</b><br>{num(total_n)} fallas · {num(total_h)} h de parada<br>{periodo}")
+    for c, gc in d.groupby("causa"):
+        if gc["v"].sum() <= 0:
+            continue
+        nom_c = nv.tipo(c)
+        nodo(c, nom_c, "t", gc, tono[c], "#ffffff", f"{unidad_t} de todos los tipos", total_v)
+        for sn, gs in gc.groupby("sintoma"):
+            if gs["v"].sum() <= 0:
+                continue
+            nom_s = nv.tipo(sn)
+            nodo(f"{c}/{sn}", nom_s, c, gs, aclarar(tono[c], .45), NAVY, f"las {nom_c.lower()}", gc["v"].sum())
+            for r, gr in gs.groupby("detalle_causa"):
+                if gr["v"].sum() > 0:
+                    nodo(f"{c}/{sn}/{r}", nv.tipo(r), f"{c}/{sn}", gr, aclarar(tono[c], .72), NAVY,
+                         f"«{nom_s.lower()}» en {nom_c.lower()}", gs["v"].sum())
+    fig = go.Figure(go.Sunburst(
+        ids=ids, labels=etiq, parents=padres, values=val, branchvalues="total", maxdepth=3, sort=True, rotation=90,
+        marker=dict(colors=col, line=dict(color=FONDO, width=1.5)), insidetextorientation="radial", textfont=dict(color=txt, size=11.5 if MOVIL else 14),
+        leaf=dict(opacity=1), customdata=ficha, hovertemplate="%{customdata}<extra></extra>"))
+    estilo(fig, 620, "Fallas y sus causas", "Haga clic en un tipo o síntoma para acercarlo; clic en el centro para volver. "
+           "Del centro hacia afuera: tipo, síntoma y causa raíz", medio=True)
+    fig.update_layout(margin=dict(b=14, l=14, r=14))
     return fig
 
 
@@ -812,8 +872,8 @@ def ficha_equipo(eq: str) -> None:
         st.info("No hay avisos de este equipo con los filtros actuales.")
         return
     f = fila.iloc[0]
-    st.markdown(f"<div class='sec' style='margin-top:0'><div class='sec-t'>{eq}</div>"
-                f"<div class='sec-s'>Causa principal: {str(f['Causa principal']).lower()} · {num(f['Fallas 12 m'])} fallas en los últimos 12 meses</div></div>",
+    st.markdown(f"<div class='sec' style='margin-top:0'><div class='sec-t'>{html.escape(nv.equipo(eq))}</div>"
+                f"<div class='sec-s'>{html.escape(eq)} · Causa principal: {nv.tipo(f['Causa principal']).lower()} · {num(f['Fallas 12 m'])} fallas en los últimos 12 meses</div></div>",
                 unsafe_allow_html=True)
     with st.container(key="kpis_ficha"):
         c = st.columns(4)
@@ -831,15 +891,15 @@ def ficha_equipo(eq: str) -> None:
     grupo = hist_eq["causa"].where(hist_eq["causa"].isin(principales), "Otros")
     for i, causa in enumerate([*principales, *(["Otros"] if (grupo == "Otros").any() else [])]):
         g = hist_eq[grupo == causa]
-        fig.add_scatter(x=g["inicio"], y=g["duracion_h"], mode="markers", name=str(causa).capitalize(),
+        fig.add_scatter(x=g["inicio"], y=g["duracion_h"], mode="markers", name=nv.tipo(causa),
                         marker=dict(size=10, color=SECUENCIA[i] if i < 4 else GRIS, opacity=.85, line=dict(color="white", width=1)),
-                        customdata=np.stack([g["sintoma"].astype(str), g["detalle_causa"].astype(str)], axis=-1),
+                        customdata=np.stack([g["sintoma"].map(nv.tipo), g["detalle_causa"].map(nv.tipo)], axis=-1),
                         hovertemplate="%{x|%d/%m/%Y} · %{y:.1f} h<br>%{customdata[0]}<br>%{customdata[1]}<extra></extra>")
     dur = hist_eq["duracion_h"]
     if dur.max() > 30 * max(dur.median(), 0.1):
         fig.update_yaxes(type="log", dtick=1)
     fig.update_layout(yaxis_title="Horas de parada", hovermode="closest")
-    st.plotly_chart(estilo(fig, 330, "Cada punto es una falla: cuándo ocurrió y cuánto detuvo la línea"),
+    st.plotly_chart(estilo(fig, 370, "Historia de fallas", "Cada punto es una falla: cuándo ocurrió y cuántas horas detuvo la línea"),
                     width="stretch", theme=None, config=CONFIG_GRAF)
     ult = hist_eq.tail(8).iloc[::-1][["inicio", "duracion_h", "causa", "sintoma", "detalle_causa"]]
     ult.columns = ["Fecha", "Horas", "Tipo de falla", "Síntoma", "Causa raíz"]
@@ -855,7 +915,7 @@ alcance = abs(hash((proceso, tuple(causas), tuple(equipos), horizonte, str(desde
 
 # Los valores escritos en una pestaña se conservan aunque esa pestaña no esté abierta.
 PERSISTENTES = ("meta_mes_", "presupuesto_", "meta_total_", "plan_", "umbral_", "mes_exp_", "secciones_pdf",
-                "autor_pdf", "notas_pdf", "medir", "ver_val", "ver_pron")
+                "autor_pdf", "notas_pdf", "formato_inf", "per_causas", "medir", "ver_val", "ver_pron")
 for clave in list(st.session_state):
     if str(clave).startswith(PERSISTENTES):
         st.session_state[clave] = st.session_state[clave]
@@ -875,6 +935,36 @@ top = rq.sort_values("Horas parada", ascending=False)
 acum = top["Horas parada"].cumsum() / max(top["Horas parada"].sum(), 1e-9)
 n80 = int((acum < 0.8).sum() + 1)
 base_lineas = datos[datos["inicio"] >= pd.Timestamp(desde)]
+
+
+def contexto_informe(autor: str = "", notas: str = "") -> dict:
+    """Todo lo que necesitan los informes (PDF y PowerPoint) para la selección actual."""
+    comp = comparar(base_lineas, CORTE, cfg, INICIOS, LO, HI)
+    try:
+        vc = validar(unidad, CORTE, cfg, inicio_obs)
+    except ValueError:
+        vc = None
+    cambios = mf.cambios_equipos(unidad, CORTE, inicio_obs=inicio_obs)
+    return dict(
+        an=an, sim=sim, lo=LO, hi=HI, confianza=confianza, horizonte=horizonte, n_sim=n_sim, corte=CORTE,
+        nombre=nombre, metodo=mf.METODOS[metodo], tono=tono, etiqueta=etiqueta, resumen=texto, bloques=res["bloques"], periodo=PERIODO,
+        base=mf.BASES[base_ritmo], incertidumbre=incertidumbre, pct_parada=pct_parada,
+        autor=autor, notas=notas, rq=rq, ventana=ventana, unidad=unidad, vc=vc, comp=comp, cambios=cambios,
+        metas=dict(meta_mes=meta_mes, presupuesto=presupuesto, meta_total=meta_total),
+        lectura_fallas=nv.lectura_trayectorias(sim.meses, sim.fallas, an.mensual, LO, HI, confianza, "fallas",
+                                               n_sim, min(120, n_sim), an.mes_en_curso),
+        lectura_horas=nv.lectura_trayectorias(sim.meses, sim.horas, an.mensual.rename(columns={"horas": "h"}),
+                                              LO, HI, confianza, "h", n_sim, 120, an.mes_en_curso, resumida=True),
+        lectura_equipos=nv.lectura_equipos(rq, ventana, n80, u12["fallas"] / u12["dias"]) + "\n\n" + nv.lectura_cambios(cambios),
+        lectura_causas=nv.lectura_causas(unidad),
+        lectura_metas=nv.lectura_escenarios(sim.fallas, meta_mes, tot_h, presupuesto, tot_f, meta_total, horizonte),
+        lectura_validacion=nv.lectura_validacion(vc) if vc is not None else None,
+        lectura_comparativo=nv.lectura_comparativo(comp),
+    )
+
+
+ARCHIVO = f"{proceso.replace(' ', '_')}_{CORTE:%Y%m%d}"
+MIME_PPT = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 
 t_pron, t_equipos, t_causas, t_metas, t_lineas, t_val, t_inf = st.tabs(
     ["Pronóstico", "Equipos", "Causas", "Metas y plan", "Líneas", "Validación", "Informe y método"],
@@ -896,8 +986,6 @@ if t_pron.open:
             unid, n_sim, min(N_LINEAS, n_sim), an.mes_en_curso))
         if len(an.mensual) > 24:
             grafico(evolucion(ver, matriz, unid))
-            st.caption("Cada punto suma los 12 meses anteriores: suaviza las subidas y bajadas de un mes a otro y deja ver "
-                       "hacia dónde va la línea. La franja es el rango del pronóstico.")
 
         with st.container(border=True, key="explorar"):
             seccion("Explorar un mes", "Elija un mes y un número de fallas para ver qué tan probable es superarlo")
@@ -913,13 +1001,13 @@ if t_pron.open:
             x1.metric(f"Probabilidad de más de {umbral} fallas", pct(p_mas),
                       f"Rango {confianza} % del mes: {num(np.percentile(col_mes, LO))} a {num(np.percentile(col_mes, HI))}", **neutro)
             k_vals = np.arange(tope + 1)
-            fig = go.Figure(go.Bar(x=k_vals, y=prob_k, marker_color=[AZUL if v > umbral else "#b4c4d6" for v in k_vals],
+            fig = go.Figure(go.Bar(x=k_vals, y=prob_k, marker_color=[AZUL if v > umbral else AZUL_CLARO for v in k_vals],
                                    marker_cornerradius=3, hovertemplate="%{x} fallas: %{y:.1%} de los escenarios<extra></extra>"))
-            fig.add_annotation(x=1, y=1, xref="paper", yref="paper", xanchor="right", yanchor="top", showarrow=False,
-                               text=f"<b>{pct(p_mas)}</b> de los escenarios supera {umbral}", font=dict(color=NAVY, size=12.5))
             fig.update_layout(bargap=.14, showlegend=False, xaxis_title="Fallas en el mes",
                               yaxis=dict(title="Probabilidad", tickformat=".0%"))
-            grafico(estilo(fig, 330, nv.mes(sim.meses[mes_i]).capitalize()), x2)
+            fig = estilo(fig, 350, nv.mes(sim.meses[mes_i]).capitalize(), f"En azul, los escenarios con más de {umbral} fallas: {pct(p_mas)}", medio=True)
+            fig.update_xaxes(showgrid=False)
+            grafico(fig, x2)
         with st.expander("Ver la tabla mes a mes", icon=":material/table:"):
             tabla = sim.tabla(LO, HI)
             tabla.columns = ["Mes", f"Fallas P{LO}", "Fallas central (P50)", "Fallas promedio", f"Fallas P{HI}",
@@ -934,7 +1022,7 @@ if t_pron.open:
             f"{min(N_LINEAS, n_sim)}, escogidos para representar todo el rango.\n"
             "- **Color de cada línea**: cuánto acumula ese escenario en todo el período. Verde azulado, menos de lo "
             "típico; gris, lo típico; rojo, más de lo típico.\n"
-            "- **Línea negra punteada**: el promedio de todos los escenarios. Es la cifra para planear.\n"
+            "- **Línea azul punteada**: el promedio de todos los escenarios. Es la cifra para planear.\n"
             f"- **Líneas de puntos**: entre ellas queda cada mes en {confianza} de cada 100 escenarios.\n"
             "- **Panel derecho**: cuántos escenarios terminan en cada valor en el último mes.\n"
             "- Que una línea suba mucho un mes no es una predicción de ese mes: es un futuro posible entre miles.")
@@ -957,38 +1045,49 @@ if t_equipos.open:
         sel = rq.nlargest(n_top, "Horas esperadas").iloc[::-1]
         st.session_state["_pareto_eq"] = sel["Equipo"].tolist()
         fig = go.Figure(go.Bar(
-            y=[recorta(e) for e in sel["Equipo"]], x=sel["Horas esperadas"], orientation="h", marker_color=AZUL,
-            marker_cornerradius=3, text=[f"{num(v, 1)} h" for v in sel["Horas esperadas"]], textposition="outside",
+            y=[recorta(e) for e in sel["Equipo"]], x=sel["Horas esperadas"], orientation="h",
+            marker_color=[AZUL if k >= len(sel) - 3 else AZUL_CLARO for k in range(len(sel))], textfont=dict(color=NAVY, size=12),
+            marker_cornerradius=4, text=[f"{num(v, 1)} h" for v in sel["Horas esperadas"]], textposition="outside",
             cliponaxis=False, customdata=np.stack([sel["Equipo"], sel["Prob. falla"], sel["Fallas esperadas"], sel["Fallas 12 m"]], axis=-1),
             hovertemplate="<b>%{customdata[0]}</b><br>%{x:.1f} h esperadas · %{customdata[2]:.2f} fallas esperadas"
                           "<br>Probabilidad de fallar: %{customdata[1]:.0%}<br>Fallas en 12 meses: %{customdata[3]}<extra></extra>"))
-        fig.update_layout(showlegend=False, bargap=.34, xaxis=dict(visible=False, range=[0, sel["Horas esperadas"].max() * 1.18]))
-        fig.update_yaxes(tickfont=dict(size=10.5))
-        fig = estilo(fig, 440, f"Horas de parada esperadas en {ventana} días")
-        fig.update_yaxes(showgrid=False, showline=False)
+        fig.update_layout(showlegend=False, bargap=.42)
+        parte3 = sel["Horas esperadas"].tail(3).sum() / max(rq["Horas esperadas"].sum(), 1e-9)
+        fig = barras_h(estilo(fig, 500, f"Horas de parada esperadas en {ventana} días",
+                              f"Los tres primeros suman el {pct(parte3)} de las horas esperadas. Clic en una barra para abrir su ficha", medio=True))
+        fig.update_xaxes(range=[0, sel["Horas esperadas"].max() * 1.18])
         grafico(fig, g1, key="pareto", on_select=_desde_pareto, selection_mode="points")
-        g1.caption("Haga clic en una barra para abrir la ficha del equipo. Cambie los días en Ajustes avanzados.")
 
         ce = mf.cambios_equipos(unidad, CORTE, inicio_obs=inicio_obs)
         if len(ce):
             orden_s = ce["Señal"].map({"Clara": 0, "Por confirmar": 1, "Variación normal": 2})
             cam = ce.assign(o=orden_s, m=ce["Cambio"].abs()).sort_values(["o", "m"], ascending=[True, False]).head(n_top).iloc[::-1]
             nom = [recorta(e) for e in cam["Equipo"]]
+            grupo_c = np.where(cam["Señal"] == "Variación normal", "Variación normal", np.where(cam["Cambio"] > 0, "Subió", "Bajó"))
+            tinte = {"Subió": MAS, "Bajó": MENOS, "Variación normal": GRIS}
             fig = go.Figure()
-            for y_, a, b, s_ in zip(nom, cam["Antes"], cam["Ahora"], cam["Señal"]):
+            for y_, a, b, g_ in zip(nom, cam["Antes"], cam["Ahora"], grupo_c):
                 fig.add_scatter(x=[a, b], y=[y_, y_], mode="lines", showlegend=False, hoverinfo="skip",
-                                line=dict(color="#9fb0c2" if s_ == "Variación normal" else NAVY, width=2 if s_ == "Variación normal" else 3.5))
+                                line=dict(color=rgba(tinte[g_], .45 if g_ == "Variación normal" else .7), width=5))
             plant = "<b>%{customdata[0]}</b><br>12 meses previos: %{customdata[1]} fallas<br>Últimos 12 meses: %{customdata[2]} fallas<br>%{customdata[3]}<extra></extra>"
             cd = np.stack([cam["Equipo"], cam["Antes"], cam["Ahora"], cam["Señal"]], axis=-1)
-            fig.add_scatter(x=cam["Antes"], y=nom, mode="markers", name="12 meses previos", customdata=cd, hovertemplate=plant,
-                            marker=dict(size=11, color=FONDO, line=dict(color=GRIS, width=2)))
-            fig.add_scatter(x=cam["Ahora"], y=nom, mode="markers", name="Últimos 12 meses", customdata=cd, hovertemplate=plant,
-                            marker=dict(size=12, color=AZUL, line=dict(color=FONDO, width=2)))
+            lado = np.where(cam["Ahora"] >= cam["Antes"], "middle right", "middle left")
+            otro = np.where(cam["Ahora"] >= cam["Antes"], "middle left", "middle right")
+            fig.add_scatter(x=cam["Antes"], y=nom, mode="markers+text", name="12 meses previos", customdata=cd, hovertemplate=plant,
+                            text=[f" {v} " for v in cam["Antes"]], textposition=otro.tolist(), textfont=dict(color="#556b82", size=11.5),
+                            cliponaxis=False, marker=dict(size=12, color=FONDO, line=dict(color=GRIS, width=2.5)))
+            for g_, rot in [("Subió", "Hoy: subió"), ("Bajó", "Hoy: bajó"), ("Variación normal", "Hoy: normal")]:
+                m_ = grupo_c == g_
+                if m_.any():
+                    fig.add_scatter(x=cam["Ahora"][m_], y=np.array(nom)[m_], mode="markers+text", name=rot, customdata=cd[m_], hovertemplate=plant,
+                                    text=[f" <b>{v}</b> " for v in cam["Ahora"][m_]], textposition=lado[m_].tolist(), textfont=dict(color=NAVY, size=12.5), cliponaxis=False,
+                                    marker=dict(size=14, color=tinte[g_], line=dict(color=FONDO, width=2)))
             tope_c = max(cam["Antes"].max(), cam["Ahora"].max())
-            fig.update_xaxes(range=[-.04 * tope_c, tope_c * 1.06], title_text="Fallas")
-            fig.update_yaxes(tickfont=dict(size=10.5))
-            grafico(estilo(fig, 440, "Fallas por equipo: último año frente al anterior"), g2)
-            g2.caption("Trazo oscuro: el cambio supera la variación normal o está por confirmar. Trazo claro: variación normal.")
+            fig.update_yaxes(categoryorder="array", categoryarray=nom)
+            fig = barras_h(estilo(fig, 500, "Fallas por equipo: último año frente al anterior",
+                                  "En color, los cambios que superan la variación normal o están por confirmar", medio=True))
+            fig.update_xaxes(range=[-.09 * tope_c, tope_c * 1.09])
+            grafico(fig, g2)
         else:
             g2.info("No hay avisos suficientes para comparar un año con otro.")
         conclusion("info", nv.lectura_cambios(ce))
@@ -1031,25 +1130,53 @@ if t_equipos.open:
 if t_causas.open:
     with t_causas:
         conclusion("info", nv.lectura_causas(unidad))
-        metrica = st.segmented_control("Medir por", ["fallas", "horas"], key=inicial("medir", "fallas"), label_visibility="collapsed",
+        op1, op2, _ = st.columns([1, 1, 1.4])
+        metrica = op1.segmented_control("Medir por", ["fallas", "horas"], key=inicial("medir", "fallas"), label_visibility="collapsed",
                                        format_func={"fallas": "Número de fallas", "horas": "Horas de parada"}.get) or "fallas"
         suf = " h" if metrica == "horas" else ""
         medir = lambda d, por: (d.groupby(por)["duracion_h"].sum() if metrica == "horas" else d.groupby(por).size())
+        per = op2.segmented_control("Período", ["todo", "12m"], key=inicial("per_causas", "todo"), label_visibility="collapsed",
+                                   format_func={"todo": "Todo el historial", "12m": "Últimos 12 meses"}.get) or "todo"
         ed = (CORTE - unidad["inicio"]).dt.days
+        base_c = unidad[ed < 365] if per == "12m" and (ed < 365).any() else unidad
+        periodo_c = "los últimos 12 meses" if per == "12m" else f"el historial desde {nv.mes(an.desde)}"
+        m1, m2 = st.columns([1.25, 1])
+        grafico(mapa_causas(base_c, metrica, periodo_c.capitalize()), m1)
+        grupos = medir(base_c, "causa").sort_values(ascending=False).index.tolist()
+        if st.session_state.get("grupo_det") not in grupos:
+            st.session_state["grupo_det"] = grupos[0]
+        with m2:
+            grupo_sel = st.selectbox("Explicar un tipo de falla", grupos, key="grupo_det", format_func=nv.tipo)
+            conclusion("info", nv.lectura_tipo(base_c, grupo_sel, CORTE, periodo_c))
+            sub_c = base_c[base_c["causa"] == grupo_sel]
+            for campo, tit in [("sintoma", "Síntomas más registrados"), ("detalle_causa", "Causas raíz más registradas")]:
+                v = medir(sub_c, campo).sort_values().tail(5)
+                fig = go.Figure(go.Bar(y=[nv.tipo(i)[:30 if MOVIL else 34] for i in v.index], x=v, orientation="h", marker_cornerradius=4,
+                                       marker_color=[AZUL if k == len(v) - 1 else AZUL_CLARO for k in range(len(v))],
+                                       text=[f"{num(x)}{suf}" for x in v], textposition="outside", cliponaxis=False,
+                                       textfont=dict(color=NAVY, size=12), hovertemplate=f"%{{y}}: %{{x:,.0f}}{suf}<extra></extra>"))
+                fig.update_layout(bargap=.42, showlegend=False)
+                fig = barras_h(estilo(fig, 205, tit))
+                fig.update_xaxes(range=[0, max(v.max(), 1) * 1.15])
+                grafico(fig)
+
+        seccion("Cómo cambian con el tiempo")
         ahora, antes = medir(unidad[ed < 365], "causa"), medir(unidad[(ed >= 365) & (ed < 730)], "causa")
         cmp_c = pd.DataFrame({"antes": antes, "ahora": ahora}).fillna(0).sort_values("ahora")
         cmp_c = cmp_c[cmp_c.sum(axis=1) > 0].tail(8)
         c1, c2 = st.columns(2)
-        eje_c = [str(c).capitalize() for c in cmp_c.index]
+        eje_c = [nv.tipo(c) for c in cmp_c.index]
         fig = go.Figure()
-        for col, nom_c, color_c in [("antes", "12 meses previos", "#b4c4d6"), ("ahora", "Últimos 12 meses", AZUL)]:
-            fig.add_bar(y=eje_c, x=cmp_c[col], name=nom_c, orientation="h", marker_color=color_c, marker_cornerradius=3,
-                        text=[f"{num(v)}{suf}" for v in cmp_c[col]], textposition="outside", cliponaxis=False,
+        for col, nom_c, color_c in [("antes", "12 meses previos", AZUL_CLARO), ("ahora", "Últimos 12 meses", AZUL)]:
+            fig.add_bar(y=eje_c, x=cmp_c[col], name=nom_c, orientation="h", marker_color=color_c, marker_cornerradius=4,
+                        text=[f"{num(v)}{suf}" for v in cmp_c[col]], textposition="outside", cliponaxis=False, textfont=dict(color=NAVY, size=11.5),
                         hovertemplate=f"%{{y}} · {nom_c}: %{{x:,.0f}}{suf}<extra></extra>")
         fig.update_layout(barmode="group", bargap=.3, bargroupgap=.08, legend_traceorder="reversed")
-        fig = estilo(fig, 400, "Tipo de falla: último año frente al anterior")
-        fig.update_xaxes(visible=False, range=[0, max(cmp_c.to_numpy().max(), 1) * 1.15])
-        fig.update_yaxes(showgrid=False, showline=False)
+        dif_c = (cmp_c["ahora"] - cmp_c["antes"])
+        mayor = dif_c.abs().idxmax()
+        fig = barras_h(estilo(fig, 430, "Tipos de falla: último año frente al anterior",
+                              f"El mayor cambio: {nv.tipo(mayor).lower()}, de {num(cmp_c.at[mayor, 'antes'])} a {num(cmp_c.at[mayor, 'ahora'])}{suf or ' fallas'}", medio=True))
+        fig.update_xaxes(range=[0, max(cmp_c.to_numpy().max(), 1) * 1.15])
         grafico(fig, c1)
 
         est = unidad.assign(anio=unidad["inicio"].dt.year, mes=unidad["inicio"].dt.month)
@@ -1058,27 +1185,19 @@ if t_causas.open:
         piv = piv.reindex(index=range(est["anio"].min(), est["anio"].max() + 1), columns=range(1, 13)).fillna(0)
         dentro_obs = np.array([[pd.Timestamp(a, m, 1) + pd.offsets.MonthEnd(0) >= inicio_obs and pd.Timestamp(a, m, 1) <= CORTE
                                 for m in piv.columns] for a in piv.index])
-        fig = px.imshow(np.where(dentro_obs, piv.to_numpy(dtype=float), np.nan), x=MES_CORTO, y=[str(a) for a in piv.index],
+        fig = px.imshow(np.where(dentro_obs, piv.to_numpy(dtype=float), np.nan), x=MES_CORTO, y=[int(a) for a in piv.index],
                         text_auto=".0f", aspect="auto", color_continuous_scale=[[0, "#e4ecf5"], [0.5, "#6fa8dc"], [1, "#0b4f94"]])
-        fig.update_traces(hovertemplate="%{x} %{y}: %{z:,.0f}" + suf + "<extra></extra>", xgap=2, ygap=2)
+        fig.update_traces(hovertemplate="%{x} %{y}: %{z:,.0f}" + suf + "<extra></extra>", xgap=3, ygap=3)
         fig.update_layout(coloraxis_showscale=False)
-        grafico(estilo(fig, 400, f"{'Horas de parada' if suf else 'Fallas'} por mes y año"), c2)
-
-        grupos = medir(unidad, "causa").sort_values(ascending=False).index.tolist()
-        seccion("Detalle de un tipo de falla", "Síntomas y causas raíz registradas en SAP, en todo el historial elegido")
-        grupo_sel = st.selectbox("Tipo de falla", grupos, key="grupo_det", format_func=lambda c: str(c).capitalize())
-        sub = unidad[unidad["causa"] == grupo_sel]
-        d1, d2 = st.columns(2)
-        for lugar, campo, tit in [(d1, "sintoma", "Síntomas"), (d2, "detalle_causa", "Causas raíz")]:
-            v = medir(sub, campo).sort_values().tail(8)
-            fig = go.Figure(go.Bar(y=[str(i).capitalize()[:34 if MOVIL else 46] for i in v.index], x=v, orientation="h",
-                                   marker_color=TEAL, marker_cornerradius=3, text=[f"{num(x)}{suf}" for x in v],
-                                   textposition="outside", cliponaxis=False, hovertemplate=f"%{{y}}: %{{x:,.0f}}{suf}<extra></extra>"))
-            fig.update_layout(bargap=.34, showlegend=False)
-            fig = estilo(fig, 330, tit)
-            fig.update_xaxes(visible=False, range=[0, max(v.max(), 1) * 1.15])
-            fig.update_yaxes(showgrid=False, showline=False)
-            grafico(fig, lugar)
+        for a in piv.index:
+            fig.add_annotation(x=1.01, xref="paper", y=int(a), text=f"<b>{num(piv.loc[a].sum())}</b>", showarrow=False, xanchor="left",
+                               font=dict(color=NAVY, size=12))
+        fig.add_annotation(x=1.01, xref="paper", y=1, yref="paper", yanchor="bottom", text="Total", showarrow=False, xanchor="left",
+                           font=dict(color="#556b82", size=11.5))
+        fig = estilo(fig, 430, f"{'Horas de parada' if suf else 'Fallas'} por mes y año", "Más oscuro, más " + ("horas de parada" if suf else "fallas") + ". A la derecha, el total del año", medio=True)
+        fig.update_xaxes(showline=False, showgrid=False); fig.update_yaxes(showgrid=False, tickmode="array", tickvals=[int(a) for a in piv.index], ticktext=[str(a) for a in piv.index])
+        fig.update_layout(margin_r=48, margin_t=fig.layout.margin.t + 12)
+        grafico(fig, c2)
 
 # 4. Metas y plan
 if t_metas.open:
@@ -1093,31 +1212,40 @@ if t_metas.open:
 
         c3, c4 = st.columns(2)
         prob_mes = (sim.fallas > meta_mes).mean(0)
-        fig = go.Figure(go.Bar(x=sim.meses, y=prob_mes, marker_color=AZUL, marker_cornerradius=3,
-                               text=[pct(p) for p in prob_mes] if len(prob_mes) <= 14 else None, textposition="outside",
+        fig = go.Figure(go.Bar(x=sim.meses, y=prob_mes, marker_color=AZUL, marker_cornerradius=4, textfont=dict(color="#fff", size=9 if MOVIL else 11), textangle=0, constraintext="none",
+                               text=[pct(p) for p in prob_mes] if len(prob_mes) <= 14 else None, textposition="inside", insidetextanchor="middle",
                                hovertemplate="%{x|%m/%Y}: %{y:.1%}<extra></extra>"))
-        fig.update_layout(bargap=.3, yaxis=dict(tickformat=".0%", range=[0, max(.62, prob_mes.max() * 1.18)]),
+        fig.add_hline(y=.5, line=dict(color="#556b82", width=1.5, dash="6px,4px"))
+        fig.update_layout(bargap=.22, yaxis=dict(tickformat=".0%", range=[0, max(.62, prob_mes.max() * 1.18)], tickvals=[0, .25, .5, .75, 1]),
                           xaxis=eje_meses(sim.meses))
-        fig = estilo(fig, 360, f"Probabilidad de pasar de {meta_mes} fallas en cada mes")
+        fig = estilo(fig, 400, f"Probabilidad de pasar de {meta_mes} fallas en cada mes",
+                     "Por encima de la línea de 50 %, superar la meta es más probable que cumplirla", medio=True)
         fig.update_xaxes(showgrid=False)
         grafico(fig, c3)
 
         xs = np.sort(tot_h)
         prob_x = 1 - np.arange(len(xs)) / len(xs)
         pu = (tot_h > presupuesto).mean()
-        fig = go.Figure(go.Scatter(x=xs[::10], y=prob_x[::10], line=dict(color=AZUL, width=2.5), fill="tozeroy", fillcolor=rgba(AZUL, .10),
-                                   hovertemplate="Llegar a %{x:,.0f} h o más: %{y:.1%}<extra></extra>"))
-        fig.add_scatter(x=[presupuesto], y=[pu], mode="markers", marker=dict(size=12, color=NAVY, line=dict(color=FONDO, width=2)),
-                        hoverinfo="skip")
+        paso_x = max(len(xs) // 500, 1)
+        xe, pe = xs[::paso_x], prob_x[::paso_x]
+        fig = go.Figure()
+        for m_, c_, al in [(xe <= presupuesto, AZUL, .10), (xe >= presupuesto, AMBAR, .22)]:
+            fig.add_scatter(x=np.r_[presupuesto, xe[m_]] if c_ == AMBAR else np.r_[xe[m_], presupuesto],
+                            y=np.r_[pu, pe[m_]] if c_ == AMBAR else np.r_[pe[m_], pu], mode="lines", line=dict(color=c_, width=3), fill="tozeroy",
+                            fillcolor=rgba(c_, al), hovertemplate="Llegar a %{x:,.0f} h o más: %{y:.1%}<extra></extra>")
+        fig.add_shape(type="line", x0=presupuesto, x1=presupuesto, y0=0, y1=pu, line=dict(color="#556b82", width=1.5, dash="6px,4px"))
+        fig.add_scatter(x=[presupuesto], y=[pu], mode="markers", marker=dict(size=13, color=NAVY, line=dict(color=FONDO, width=2)), hoverinfo="skip")
         fig.add_annotation(x=presupuesto, y=pu, text=f"<b>{pct(pu)}</b> de superar {num(presupuesto)} h", showarrow=False,
-                           xanchor="left", yanchor="bottom", xshift=9, font=dict(color=NAVY, size=12.5))
-        fig.update_layout(xaxis_title=f"Horas de parada en {horizonte} meses", yaxis=dict(tickformat=".0%", rangemode="tozero"),
-                          showlegend=False)
-        grafico(estilo(fig, 360, "Probabilidad de llegar a cada nivel de horas"), c4)
+                           xanchor="left", yanchor="bottom", xshift=10, font=dict(color=NAVY, size=13))
+        fig.update_layout(xaxis_title=f"Horas de parada en {horizonte} meses", showlegend=False,
+                          yaxis=dict(tickformat=".0%", range=[0, 1.04], tickvals=[0, .25, .5, .75, 1]))
+        fig = estilo(fig, 400, "Probabilidad de llegar a cada nivel de horas", "En ámbar, los totales que superan el presupuesto", medio=True)
+        fig.update_xaxes(showgrid=False)
+        grafico(fig, c4)
         with st.expander("Ver la distribución de los totales", icon=":material/bar_chart:"):
             c5, c6 = st.columns(2)
-            grafico(histograma(tot_f, f"Fallas en {horizonte} meses", "Fallas totales", AZUL), c5)
-            grafico(histograma(tot_h, f"Horas de parada en {horizonte} meses", "Horas totales", TEAL), c6)
+            grafico(histograma(tot_f, f"Total de fallas en {horizonte} meses", "Fallas en el período"), c5)
+            grafico(histograma(tot_h, f"Total de horas de parada en {horizonte} meses", "Horas de parada en el período", " h"), c6)
 
         seccion("Simular un plan", "Elija qué va a atacar, cuánto espera reducir y desde cuándo; el efecto se calcula sobre los mismos escenarios")
         p1, p2 = st.columns([1.15, 1], gap="large")
@@ -1174,20 +1302,28 @@ if t_metas.open:
             if costo:
                 texto_plan += f" Con {num(costo)} por hora de parada, el ahorro esperado es **{num(evit_h * costo)}**."
             conclusion("info", texto_plan + " Las reducciones las define usted: la herramienta no estima cuánto logrará un plan.")
+        ac0, ac1 = np.cumsum(sim.horas, axis=1), np.cumsum(horas_plan, axis=1)
+        lo_, hi_ = np.percentile(ac1, [LO, HI], axis=0)
         fig = go.Figure()
-        for m_, nom_t, color_t in [(sim.horas, "Sin plan", GRIS), (horas_plan, "Con el plan", TEAL)]:
-            ac = np.cumsum(m_, axis=1)
-            lo_, hi_ = np.percentile(ac, [LO, HI], axis=0)
-            fig.add_scatter(x=sim.meses, y=hi_, mode="lines", line=dict(width=0), showlegend=False, hoverinfo="skip")
-            fig.add_scatter(x=sim.meses, y=lo_, mode="lines", fill="tonexty", fillcolor=rgba(color_t, .14), line=dict(width=0),
-                            showlegend=False, hoverinfo="skip")
-            fig.add_scatter(x=sim.meses, y=ac.mean(0), name=f"{nom_t} (promedio y rango de {confianza} %)", mode="lines",
-                            line=dict(color=color_t, width=3), hovertemplate=f"{nom_t}: %{{y:,.0f}} h<extra></extra>")
-        fig.add_hline(y=presupuesto, line=dict(color=NAVY, dash="dot", width=1.5))
-        fig.add_annotation(x=0, xref="paper", y=presupuesto, text=f"Presupuesto: {num(presupuesto)} h", showarrow=False,
-                           xanchor="left", yanchor="bottom", xshift=6, font=dict(color=NAVY, size=11.5))
+        fig.add_scatter(x=sim.meses, y=hi_, mode="lines", line=dict(width=0), showlegend=False, hoverinfo="skip")
+        fig.add_scatter(x=sim.meses, y=lo_, mode="lines", fill="tonexty", fillcolor=rgba(TEAL, .12), line=dict(width=0),
+                        name=f"Rango de {confianza} % con el plan", hoverinfo="skip")
+        fig.add_scatter(x=sim.meses, y=ac0.mean(0), name="Sin plan (promedio)", mode="lines", line=dict(color=GRIS, width=3, dash="6px,4px"),
+                        hovertemplate="Sin plan: %{y:,.0f} h<extra></extra>")
+        fig.add_scatter(x=sim.meses, y=ac1.mean(0), name="Con el plan (promedio)", mode="lines", line=dict(color=TEAL, width=3.5),
+                        fill="tonexty", fillcolor=rgba(TEAL, .30), hovertemplate="Con el plan: %{y:,.0f} h<extra></extra>")
+        juntos = abs(ac0[:, -1].mean() - ac1[:, -1].mean()) < .06 * hi_[-1]
+        for v, c_, pos_ in [(ac0[:, -1].mean(), GRIS, "top right" if juntos else "middle right"), (ac1[:, -1].mean(), TEAL, "bottom right" if juntos else "middle right")]:
+            fig.add_scatter(x=[sim.meses[-1]], y=[v], mode="markers+text", text=[f"<b>{num(v)} h</b>"], textposition=pos_, showlegend=False,
+                            textfont=dict(color=NAVY, size=13), hoverinfo="skip", cliponaxis=False, marker=dict(size=10, color=c_, line=dict(color=FONDO, width=2)))
+        fig.add_hline(y=presupuesto, line=dict(color="#556b82", dash="6px,4px", width=1.5))
+        fig.add_annotation(x=0, xref="paper", y=presupuesto, text=f"Presupuesto: <b>{num(presupuesto)} h</b>", showarrow=False,
+                           xanchor="left", yanchor="bottom", xshift=6, font=dict(color=NAVY, size=12))
         fig.update_layout(hovermode="x unified", xaxis=eje_meses(sim.meses), yaxis=dict(rangemode="tozero", ticksuffix=" h"))
-        grafico(estilo(fig, 380, "Horas de parada acumuladas en el período"))
+        fig = estilo(fig, 430, "Horas de parada acumuladas en el período", "La zona más oscura entre las dos líneas son las horas que evitaría el plan")
+        fig.update_xaxes(showgrid=False)
+        fig.update_layout(margin_r=64)
+        grafico(fig)
 
 # 5. Líneas
 if t_lineas.open:
@@ -1196,68 +1332,84 @@ if t_lineas.open:
         conclusion("info", nv.lectura_comparativo(comp))
         n_col = 2 if MOVIL else 3
         n_fil = int(np.ceil(len(comp) / n_col))
-        fig = make_subplots(rows=n_fil, cols=n_col, subplot_titles=comp["Proceso"].tolist(), shared_yaxes=True,
+        fig = make_subplots(rows=n_fil, cols=n_col, subplot_titles=[" "] * len(comp), shared_yaxes=True,
                             vertical_spacing=.14, horizontal_spacing=.04)
         for i, p in enumerate(comp["Proceso"]):
             m12 = mf.movil_12m(mf.serie_mensual(base_lineas[base_lineas["Proceso"] == p], CORTE))
             m12 = m12[m12.index >= INICIOS[p] + pd.DateOffset(months=11)]
             r_, c_ = i // n_col + 1, i % n_col + 1
-            fig.add_scatter(x=m12.index, y=m12["fallas"], mode="lines", line=dict(color=AZUL, width=2.5), showlegend=False,
+            tinta = AZUL if proceso in (p, PLANTA) else "#7f9dbd"
+            cambio_l = ""
+            if len(m12) > 12 and m12["fallas"].iloc[-13]:
+                v_ = m12["fallas"].iloc[-1] / m12["fallas"].iloc[-13] - 1
+                cambio_l = f"  {'+' if v_ > 0 else '−' if v_ < 0 else ''}{pct(abs(v_))} en un año"
+            fig.layout.annotations[i].update(text=f"<b>{p}</b><span style='color:#556b82;font-size:{10 if MOVIL else 12}px'>{cambio_l}</span>", xanchor="left",
+                                             x=fig.layout[f"xaxis{i + 1 if i else ''}"].domain[0])
+            fig.add_scatter(x=m12.index, y=m12["fallas"], mode="lines", line=dict(color=tinta, width=3), showlegend=False,
+                            fill="tozeroy", fillcolor=rgba(tinta, .10),
                             hovertemplate=f"{p}, 12 meses hasta %{{x|%m/%Y}}: %{{y:.0f}} fallas<extra></extra>", row=r_, col=c_)
             if len(m12):
                 fig.add_scatter(x=[m12.index[-1]], y=[m12["fallas"].iloc[-1]], mode="markers+text", showlegend=False, cliponaxis=False,
-                                marker=dict(size=8, color=AZUL, line=dict(color=FONDO, width=2)), hoverinfo="skip",
+                                marker=dict(size=10, color=tinta, line=dict(color=FONDO, width=2)), hoverinfo="skip",
                                 text=[f"<b>{num(m12['fallas'].iloc[-1])}</b>"], textposition="top center",
                                 textfont=dict(color=NAVY, size=12), row=r_, col=c_)
-        fig.update_annotations(font=dict(size=13, color=NAVY), yshift=2)
-        fig = estilo(fig, 230 * n_fil + 60, "Fallas acumuladas en 12 meses, línea por línea")
-        fig.update_layout(margin_t=100 if MOVIL else 84)
+        fig.update_annotations(font=dict(size=12 if MOVIL else 14, color=NAVY), yshift=4)
+        fig = estilo(fig, 235 * n_fil + 60, "Fallas acumuladas en 12 meses, línea por línea",
+                     "Cada punto suma los 12 meses anteriores; todas las líneas usan la misma escala")
+        fig.update_layout(margin_t=fig.layout.margin.t + 26)
         fig.update_yaxes(rangemode="tozero"); fig.update_xaxes(
             showgrid=False, tickformat="%Y", tickvals=pd.date_range(base_lineas["inicio"].min(), CORTE, freq="2YS" if MOVIL else "YS"),
                                                                range=[base_lineas["inicio"].min(), CORTE + pd.Timedelta(days=330 if MOVIL else 90)])
         fig.update_layout(hovermode="closest")
         grafico(fig)
-        st.caption("Todas comparten la misma escala. TUB04 empieza después porque sus avisos comienzan en 2023."
-                   if "TUB04" in INICIOS and INICIOS["TUB04"].year == 2023 else "Todas comparten la misma escala.")
+        tarde = [p for p in comp["Proceso"] if INICIOS[p] > base_lineas["inicio"].min() + pd.Timedelta(days=60)]
+        if tarde:
+            st.caption(f"{', '.join(tarde)}: los avisos comienzan en {nv.mes(INICIOS[tarde[0]])}, por eso su curva empieza después.")
 
         c1, c2 = st.columns(2)
         co = comp.sort_values("Fallas media")
         fig = go.Figure()
-        fig.add_bar(y=co["Proceso"], x=co["Fallas alto"] - co["Fallas bajo"], base=co["Fallas bajo"], orientation="h", width=.34,
-                    marker_color=rgba(AZUL, .28), name=f"Rango de {confianza} %", customdata=co["Fallas alto"],
+        fig.add_bar(y=co["Proceso"], x=co["Fallas alto"] - co["Fallas bajo"], base=co["Fallas bajo"], orientation="h", width=.30, marker_cornerradius=8,
+                    marker_color=rgba(AZUL, .26), name=f"Rango de {confianza} %", customdata=co["Fallas alto"],
                     hovertemplate="%{y}: de %{base:.0f} a %{customdata:.0f} fallas<extra></extra>")
-        fig.add_scatter(y=co["Proceso"], x=co["Fallas media"], mode="markers+text", name="Pronóstico",
-                        marker=dict(size=13, color=AZUL, line=dict(color=FONDO, width=2)), text=[f"<b>{num(v)}</b>" for v in co["Fallas media"]],
-                        textposition="top center", textfont=dict(color=NAVY, size=11.5), hovertemplate="%{y}: %{x:.0f} fallas esperadas<extra></extra>")
+        fig.add_scatter(y=co["Proceso"], x=co["Fallas media"], mode="markers+text", name="Pronóstico (promedio)",
+                        marker=dict(size=14, color=AZUL, line=dict(color=FONDO, width=2)), text=[f"<b>{num(v)}</b>" for v in co["Fallas media"]],
+                        textposition="top center", textfont=dict(color=NAVY, size=12.5), hovertemplate="%{y}: %{x:.0f} fallas esperadas<extra></extra>")
         if horizonte == 12:
             fig.add_scatter(y=co["Proceso"], x=co["Últimos 12 m"], mode="markers", name="Últimos 12 meses",
                             marker=dict(symbol="line-ns", size=15, line=dict(color=NAVY, width=2.5)),
                             hovertemplate="%{y}: %{x:.0f} fallas en los últimos 12 meses<extra></extra>")
         fig.update_xaxes(rangemode="tozero")
-        grafico(estilo(fig, 430, f"Fallas esperadas en {horizonte} meses"), c1)
+        fig = estilo(fig, 470, f"Fallas esperadas en {horizonte} meses", "El punto es el promedio y la barra, el rango en que queda la mayoría de los escenarios", medio=True)
+        fig.update_yaxes(showgrid=False, ticklabelstandoff=10)
+        grafico(fig, c1)
 
         procs = comp["Proceso"].tolist()
         st.session_state["_matriz_proc"] = procs
         rep_h = comp["Reparación media (h)"]
         fig = go.Figure(go.Scatter(
-            x=comp["Fallas media"], y=comp["Horas media"], mode="markers+text", text=procs, textposition="top center",
-            textfont=dict(color=NAVY, size=12),
+            x=comp["Fallas media"], y=comp["Horas media"], mode="markers+text", text=procs, textposition="middle right",
+            textfont=dict(color=NAVY, size=12.5),
             marker=dict(size=rep_h, sizemode="area", sizeref=2 * rep_h.max() / 40 ** 2, sizemin=9,
-                        color=[AZUL if pr == proceso else rgba(AZUL, .38) for pr in procs], line=dict(color=FONDO, width=2)),
+                        color=[AZUL if pr == proceso else "#8fb8e6" for pr in procs], line=dict(color=FONDO, width=2)),
             customdata=np.stack([comp["Disponibilidad"], comp["Falla cada (días)"], rep_h], axis=-1),
             hovertemplate="<b>%{text}</b><br>Fallas esperadas: %{x:,.0f}<br>Horas de parada: %{y:,.0f}"
                           "<br>Disponibilidad por fallas: %{customdata[0]:.1%}<br>Una falla cada %{customdata[1]:.1f} días"
                           "<br>Horas por falla: %{customdata[2]:.1f}<extra></extra>"))
-        fig.add_vline(x=comp["Fallas media"].mean(), line=dict(color=GRIS, dash="dot", width=1))
-        fig.add_hline(y=comp["Horas media"].mean(), line=dict(color=GRIS, dash="dot", width=1))
+        mx, my = comp["Fallas media"].mean(), comp["Horas media"].mean()
         rx = max(comp["Fallas media"].max() - comp["Fallas media"].min(), 1)
         ry = max(comp["Horas media"].max() - comp["Horas media"].min(), 1)
-        fig.update_layout(showlegend=False, xaxis_title="Fallas esperadas", yaxis_title="Horas de parada esperadas",
-                          xaxis_range=[comp["Fallas media"].min() - .15 * rx, comp["Fallas media"].max() + .15 * rx],
-                          yaxis_range=[comp["Horas media"].min() - .2 * ry, comp["Horas media"].max() + .25 * ry])
-        grafico(estilo(fig, 430, "Frecuencia y horas de parada"), c2, key="matriz", on_select=_desde_matriz, selection_mode="points")
-        c2.caption("Haga clic en una burbuja para abrir esa línea. El tamaño indica las horas de parada por falla; las líneas de "
-                   "puntos marcan el promedio.")
+        ex = [comp["Fallas media"].min() - .15 * rx, comp["Fallas media"].max() + .26 * rx]
+        ey = [comp["Horas media"].min() - .2 * ry, comp["Horas media"].max() + .25 * ry]
+        fig.add_shape(type="rect", x0=mx, x1=ex[1], y0=my, y1=ey[1], fillcolor=rgba(AZUL, .07), line_width=0, layer="below")
+        fig.add_vline(x=mx, line=dict(color="#8fa0b1", dash="6px,4px", width=1.2)); fig.add_hline(y=my, line=dict(color="#8fa0b1", dash="6px,4px", width=1.2))
+        for x_, y_, ax_, ay_, t_ in [(ex[1], ey[1], "right", "top", "Más fallas y más horas"), (ex[0], ey[1], "left", "top", "Menos fallas, más horas"),
+                                     (ex[0], ey[0], "left", "bottom", "Menos fallas y menos horas"), (ex[1], ey[0], "right", "bottom", "Más fallas, menos horas")]:
+            fig.add_annotation(x=x_, y=y_, xanchor=ax_, yanchor=ay_, text=t_, showarrow=False, font=dict(color="#6a7d91", size=9.5 if MOVIL else 11.5))
+        fig.update_layout(showlegend=False, xaxis_title="Fallas esperadas", yaxis_title="Horas de parada esperadas", xaxis_range=ex, yaxis_range=ey)
+        fig = estilo(fig, 470, "Frecuencia y horas de parada", "Burbuja más grande, paradas más largas. Clic en una para abrir esa línea", medio=True)
+        fig.update_xaxes(showgrid=False); fig.update_yaxes(showgrid=False)
+        grafico(fig, c2, key="matriz", on_select=_desde_matriz, selection_mode="points")
         st.dataframe(comp.drop(columns=["Fallas bajo", "Fallas alto", "Horas bajo", "Horas alto"]).assign(
             Disponibilidad=comp["Disponibilidad"] * 100).round(1), hide_index=True, width="stretch", column_config={
             "Fallas media": st.column_config.NumberColumn("Fallas esperadas", format="%.0f"),
@@ -1294,16 +1446,21 @@ if t_val.open:
             etiq = [etiqueta_mes(c) for c in vc["corte"]]
             sv = " h" if medida == "horas" else ""
             fig = go.Figure()
-            fig.add_bar(x=etiq, y=vc[f"{medida}_hi"] - vc[f"{medida}_lo"], base=vc[f"{medida}_lo"], width=.42, marker_color=rgba(AZUL, .24),
+            fig.add_bar(x=etiq, y=vc[f"{medida}_hi"] - vc[f"{medida}_lo"], base=vc[f"{medida}_lo"], width=.34, marker_color=rgba(AZUL, .24), marker_cornerradius=8,
                         name="Rango pronosticado (80 %)", customdata=vc[f"{medida}_hi"],
                         hovertemplate=f"Rango: %{{base:,.0f}} a %{{customdata:,.0f}}{sv}<extra></extra>")
             fig.add_scatter(x=etiq, y=vc[medida], mode="markers", name="Pronóstico (promedio)",
                             marker=dict(symbol="line-ew", size=20, line=dict(color=AZUL, width=3)), hovertemplate=f"Pronóstico: %{{y:,.0f}}{sv}<extra></extra>")
-            fig.add_scatter(x=etiq, y=vc[f"{medida}_real"], mode="markers", name="Lo que ocurrió",
-                            marker=dict(size=12, color=NAVY, line=dict(color=FONDO, width=2)), hovertemplate=f"Real: %{{y:,.0f}}{sv}<extra></extra>")
+            dentro_v = ((vc[f"{medida}_real"] >= vc[f"{medida}_lo"]) & (vc[f"{medida}_real"] <= vc[f"{medida}_hi"])).to_numpy()
+            for m_, nom_v, c_ in [(dentro_v, "Lo que ocurrió, dentro del rango", NAVY), (~dentro_v, "Lo que ocurrió, fuera del rango", AMBAR)]:
+                if m_.any():
+                    fig.add_scatter(x=np.array(etiq)[m_], y=vc[f"{medida}_real"][m_], mode="markers", name=nom_v,
+                                    marker=dict(size=13, color=c_, line=dict(color=FONDO, width=2)), hovertemplate=f"Real: %{{y:,.0f}}{sv}<extra></extra>")
             fig.update_layout(hovermode="x unified", xaxis_title="Fecha en que se habría hecho el pronóstico", yaxis=dict(rangemode="tozero", ticksuffix=sv))
-            fig = estilo(fig, 420, f"{'Horas de parada' if sv else 'Fallas'} en los 12 meses siguientes")
-            fig.update_layout(legend_y=-.2); fig.update_xaxes(showgrid=False)
+            fig.update_xaxes(categoryorder="array", categoryarray=etiq)
+            fig = estilo(fig, 450, f"{'Horas de parada' if sv else 'Fallas'} en los 12 meses siguientes a cada fecha",
+                         "La barra es lo que se habría pronosticado y el punto, lo que ocurrió")
+            fig.update_xaxes(showgrid=False)
             grafico(fig)
             st.caption("Las fechas están separadas 3 meses, así que los períodos se traslapan: las pruebas vecinas no son "
                        "independientes y el resultado es una referencia, no una garantía.")
@@ -1316,13 +1473,13 @@ if t_val.open:
                 fig.add_scatter(x=bt.index, y=bt["p90"], mode="lines", line=dict(width=0), showlegend=False, hoverinfo="skip")
                 fig.add_scatter(x=bt.index, y=bt["p10"], mode="lines", fill="tonexty", fillcolor=rgba(AZUL, .18), line=dict(width=0),
                                 name="Rango pronosticado (80 %)", hoverinfo="skip")
-                fig.add_scatter(x=bt.index, y=bt["media"], name="Pronóstico (promedio)", mode="lines", line=dict(color=AZUL, width=2.5, dash="dash"),
+                fig.add_scatter(x=bt.index, y=bt["media"], name="Pronóstico (promedio)", mode="lines", line=dict(color=AZUL, width=3, dash="6px,4px"),
                                 customdata=bt[["p10", "p90"]], hovertemplate="Pronóstico: %{y:.0f} (%{customdata[0]:.0f} a %{customdata[1]:.0f})<extra></extra>")
-                fig.add_scatter(x=bt.index, y=bt["real"], name="Lo que ocurrió", mode="lines+markers", line=dict(color=NAVY, width=2),
-                                marker=dict(size=9, line=dict(color=FONDO, width=2)), hovertemplate="Real: %{y:.0f}<extra></extra>")
+                fig.add_scatter(x=bt.index, y=bt["real"], name="Lo que ocurrió", mode="lines+markers", line=dict(color=NAVY, width=2.5),
+                                marker=dict(size=10, color=NAVY, line=dict(color=FONDO, width=2)), hovertemplate="Real: %{y:.0f}<extra></extra>")
                 fig.update_layout(hovermode="x unified", yaxis_rangemode="tozero",
                                   xaxis=eje_meses(bt.index))
-                fig = estilo(fig, 360, "Fallas mes a mes en el último año, con el pronóstico hecho un año antes")
+                fig = estilo(fig, 410, "Fallas mes a mes en el último año", "La franja es el pronóstico hecho un año antes; un mes suelto varía mucho más que el total")
                 fig.update_xaxes(showgrid=False)
                 grafico(fig)
 
@@ -1377,49 +1534,35 @@ if t_val.open:
 # 7. Informe y método
 if t_inf.open:
     with t_inf:
-        seccion("Informe en PDF", "Usa la línea, los filtros y los ajustes seleccionados")
+        seccion("Presentación e informe", "Usan la línea, los filtros y los ajustes seleccionados")
         i1, i2 = st.columns([1.2, 1])
         with i1:
-            elegidas = st.pills("Secciones del informe", options=list(ip.SECCIONES), format_func=ip.SECCIONES.get,
-                                selection_mode="multi", key=inicial("secciones_pdf", list(ip.SECCIONES)))
-            st.caption("La portada con el resumen siempre se incluye.")
+            formato = st.segmented_control("Formato", ["ppt", "pdf"], key=inicial("formato_inf", "ppt"),
+                                           format_func={"ppt": "PowerPoint", "pdf": "PDF"}.get) or "ppt"
+            elegidas = st.pills("Temas que incluye", options=list(ip.SECCIONES), format_func=ip.SECCIONES.get,
+                                selection_mode="multi", wrap=True, key=inicial("secciones_pdf", list(ip.SECCIONES)))
+            st.caption("Cada diapositiva trae un mensaje, su gráfico editable, la explicación al lado y el detalle en las notas del orador. "
+                       "La portada siempre se incluye." if formato == "ppt" else
+                       "Documento para leer o imprimir. La portada con el resumen siempre se incluye.")
         with i2:
-            autor = st.text_input("Elaborado por", placeholder="Nombre y cargo", key="autor_pdf")
+            autor = st.text_input("Elaborado por (opcional)", placeholder="Nombre y cargo", key="autor_pdf")
             notas = st.text_area("Notas del responsable (opcional)", height=96, key="notas_pdf",
                                  placeholder="Observaciones del área de mantenimiento sobre este período…")
-        firma = (proceso, tuple(causas), tuple(equipos), str(desde), tuple(cfg.items()), confianza,
+        firma = (formato, proceso, tuple(causas), tuple(equipos), str(desde), tuple(cfg.items()), confianza,
                  meta_mes, presupuesto, meta_total, ventana, tuple(elegidas or []), autor, notas)
-        if st.button("Generar informe PDF", type="primary", icon=":material/picture_as_pdf:"):
-            with st.spinner("Armando el informe con gráficos y tablas…"):
-                comp = comparar(base_lineas, CORTE, cfg, INICIOS, LO, HI)
-                try:
-                    vc = validar(unidad, CORTE, cfg, inicio_obs)
-                except ValueError:
-                    vc = None
-                contexto = dict(
-                    an=an, sim=sim, lo=LO, hi=HI, confianza=confianza, horizonte=horizonte, n_sim=n_sim, corte=CORTE,
-                    nombre=nombre, metodo=mf.METODOS[metodo], tono=tono, etiqueta=etiqueta, resumen=texto, periodo=PERIODO,
-                    base=mf.BASES[base_ritmo], incertidumbre=incertidumbre, pct_parada=pct_parada,
-                    autor=autor, notas=notas, rq=rq, ventana=ventana, unidad=unidad, vc=vc, comp=comp,
-                    metas=dict(meta_mes=meta_mes, presupuesto=presupuesto, meta_total=meta_total),
-                    lectura_fallas=nv.lectura_trayectorias(sim.meses, sim.fallas, an.mensual, LO, HI, confianza, "fallas",
-                                                           n_sim, min(120, n_sim), an.mes_en_curso),
-                    lectura_horas=nv.lectura_trayectorias(sim.meses, sim.horas, an.mensual.rename(columns={"horas": "h"}),
-                                                          LO, HI, confianza, "h", n_sim, 120, an.mes_en_curso, resumida=True),
-                    lectura_equipos=nv.lectura_equipos(rq, ventana, n80, u12["fallas"] / u12["dias"]) + "\n\n" + nv.lectura_cambios(mf.cambios_equipos(unidad, CORTE, inicio_obs=inicio_obs)),
-                    lectura_causas=nv.lectura_causas(unidad),
-                    lectura_metas=nv.lectura_escenarios(sim.fallas, meta_mes, tot_h, presupuesto, tot_f, meta_total, horizonte),
-                    lectura_validacion=nv.lectura_validacion(vc) if vc is not None else None,
-                    lectura_comparativo=nv.lectura_comparativo(comp),
-                )
-                st.session_state["pdf"] = (firma, ip.generar(contexto, list(elegidas or [])))
-        guardado = st.session_state.get("pdf")
+        es_ppt = formato == "ppt"
+        if st.button("Generar presentación" if es_ppt else "Generar informe PDF", type="primary",
+                     icon=":material/slideshow:" if es_ppt else ":material/picture_as_pdf:"):
+            with st.spinner("Armando gráficos, textos y tablas…"):
+                st.session_state["informe"] = (firma, (ippt if es_ppt else ip).generar(contexto_informe(autor, notas), list(elegidas or [])))
+        guardado = st.session_state.get("informe")
         if guardado and guardado[0] == firma:
-            st.download_button(f"Descargar informe ({num(len(guardado[1]) / 1024)} KB)", guardado[1], type="primary",
-                               icon=":material/download:", file_name=f"informe_fallas_{proceso.replace(' ', '_')}_{CORTE:%Y%m%d}.pdf",
-                               mime="application/pdf")
+            st.download_button(f"Descargar {'presentación' if es_ppt else 'informe'} ({num(len(guardado[1]) / 1024)} KB)", guardado[1],
+                               type="primary", icon=":material/download:", on_click="ignore",
+                               file_name=f"{'presentacion' if es_ppt else 'informe'}_fallas_{ARCHIVO}.{'pptx' if es_ppt else 'pdf'}",
+                               mime=MIME_PPT if es_ppt else "application/pdf")
         elif guardado:
-            st.info("Cambió la selección o los ajustes: genere el informe de nuevo para actualizarlo.", icon=":material/refresh:")
+            st.info("Cambió la selección o los ajustes: genere el archivo de nuevo para actualizarlo.", icon=":material/refresh:")
 
         with st.container(key="metodo_txt"):
             st.markdown(f"""
@@ -1455,6 +1598,9 @@ if t_inf.open:
 - Solo cuenta los avisos de falla de SAP: lo que no se registra no aparece.
 """)
 
+st.markdown(f"<div class='pie'>{marca.svg(14, '#6a7d91', '#6a7d91')}{marca.NOMBRE}</div>",
+            unsafe_allow_html=True)
+
 # ── Exportación ────────────────────────────────────────────────────────────
 
 def reporte_excel() -> bytes:
@@ -1479,14 +1625,27 @@ def reporte_excel() -> bytes:
         rq.to_excel(w, sheet_name="Riesgo_equipos", index=False)
         mf.cambios_equipos(unidad, CORTE, inicio_obs=inicio_obs).to_excel(w, sheet_name="Cambios_equipos", index=False)
         comp.to_excel(w, sheet_name="Comparativo_lineas", index=False)
+        w.book.properties.title = f"{marca.PRODUCTO}: {nombre}"
     return buf.getvalue()
+
+
+def descarga(nombre_btn: str, clave: str, generar, archivo: str, mime: str, icono: str, **extra) -> None:
+    """Botón en dos pasos: prepara el archivo y lo ofrece. Generarlo al vuelo con un solo clic no funciona en la versión web."""
+    firma = (proceso, tuple(causas), tuple(equipos), str(desde), tuple(cfg.items()), confianza, meta_mes, presupuesto, meta_total, ventana)
+    hueco, listo = st.empty(), st.session_state.get(clave)
+    if not (listo and listo[0] == firma):
+        if not hueco.button(f"Preparar {nombre_btn}", key=f"btn_{clave}", width="stretch", icon=icono, **extra):
+            return
+        with hueco, st.spinner(f"Preparando {nombre_btn}…"):
+            listo = st.session_state[clave] = (firma, generar())
+    hueco.download_button(f"Descargar {nombre_btn}", listo[1], key=f"baja_{clave}", type="primary", width="stretch", on_click="ignore",
+                          file_name=archivo, mime=mime, icon=":material/download:")
 
 
 with caja_descarga:
     st.divider()
-    st.download_button(
-        "Descargar reporte en Excel", reporte_excel, type="primary", width="stretch", on_click="ignore",
-        file_name=f"pronostico_fallas_{proceso.replace(' ', '_')}_{CORTE:%Y%m%d}.xlsx",
-        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        icon=":material/download:",
-    )
+    descarga("PowerPoint", "ppt_lateral", lambda: ippt.generar(contexto_informe(), list(ip.SECCIONES)), f"presentacion_fallas_{ARCHIVO}.pptx",
+             MIME_PPT, ":material/slideshow:",
+             help="Presentación completa con gráficos editables, explicación y notas del orador. Para elegir los temas, use la pestaña «Informe y método».")
+    descarga("Excel", "excel_lateral", reporte_excel, f"pronostico_fallas_{ARCHIVO}.xlsx",
+             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ":material/table_view:")

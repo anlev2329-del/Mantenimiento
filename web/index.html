@@ -9,9 +9,10 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Pronóstico" />
-  <title>Pronóstico de fallas · Monte Carlo</title>
+  <title>Pronóstico de fallas</title>
+  <meta name="author" content="Leonardo Valencia" />
   <meta name="theme-color" content="#1d2d3e" />
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230a6ed1'/%3E%3Ctext x='32' y='42' font-family='Arial' font-weight='700' font-size='26' fill='white' text-anchor='middle'%3EMC%3C/text%3E%3C/svg%3E" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-6 -6 44 44'%3E%3Crect x='-6' y='-6' width='44' height='44' rx='9' fill='%231d2d3e'/%3E%3Cpolyline points='15,16 28,5.5' fill='none' stroke='%234aa3f0' stroke-width='2' stroke-opacity='0.55' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpolyline points='15,16 28,26.5' fill='none' stroke='%234aa3f0' stroke-width='2' stroke-opacity='0.55' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpolyline points='15,16 27,16' fill='none' stroke='%234aa3f0' stroke-width='2.6' stroke-opacity='1' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpolyline points='2,19 6.5,13.5 10.5,18.5 15,16' fill='none' stroke='%23ffffff' stroke-width='2.6' stroke-opacity='1' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='28' cy='16' r='2.7' fill='%234aa3f0'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://cdn.jsdelivr.net" />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@stlite/browser@1.14.0/build/stlite.css" />
@@ -23,7 +24,8 @@
     /* barra lateral, igual a la de la aplicación */
     .lat {background: #1d2d3e; padding: 26px 22px; display: flex; flex-direction: column; gap: 12px;}
     .lat .n1 {color: #fff; font-weight: 600; font-size: 1.05rem;}
-    .lat .n2 {color: #9fb4c9; font-size: .78rem; margin: -8px 0 10px; padding-bottom: 14px; border-bottom: 1px solid #364c63;}
+    .lat .n2 {color: #8fa5ba; font-size: .72rem; margin-top: 5px;}
+    .mca {display: flex; align-items: center; gap: 6px; padding-bottom: 14px; margin-bottom: 8px; border-bottom: 1px solid #364c63;}
     .lat .sk {background: #2a3d52;}
     /* esqueleto del contenido */
     .cont {padding: 22px 40px; display: flex; flex-direction: column; gap: 14px; overflow: hidden; max-width: 1360px;}
@@ -58,7 +60,7 @@
   <div id="splash">
     <aside class="lat">
       <div class="n1">Pronóstico de fallas</div>
-      <div class="n2">Mantenimiento · Confiabilidad</div>
+      <div class="mca n2"><svg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 32 32' aria-hidden='true'><polyline points='15,16 28,5.5' fill='none' stroke='#4aa3f0' stroke-width='2' stroke-opacity='0.55' stroke-linecap='round' stroke-linejoin='round'/><polyline points='15,16 28,26.5' fill='none' stroke='#4aa3f0' stroke-width='2' stroke-opacity='0.55' stroke-linecap='round' stroke-linejoin='round'/><polyline points='15,16 27,16' fill='none' stroke='#4aa3f0' stroke-width='2.6' stroke-opacity='1' stroke-linecap='round' stroke-linejoin='round'/><polyline points='2,19 6.5,13.5 10.5,18.5 15,16' fill='none' stroke='#ffffff' stroke-width='2.6' stroke-opacity='1' stroke-linecap='round' stroke-linejoin='round'/><circle cx='28' cy='16' r='2.7' fill='#4aa3f0'/></svg>Leonardo Valencia</div>
       <div class="sk" style="height:12px;width:40%"></div><div class="sk" style="height:34px"></div>
       <div class="sk" style="height:12px;width:55%;margin-top:8px"></div><div class="sk" style="height:34px"></div>
       <div class="sk" style="height:12px;width:48%;margin-top:8px"></div><div class="sk" style="height:34px"></div>
@@ -121,7 +123,7 @@
     import { mount } from "https://cdn.jsdelivr.net/npm/@stlite/browser@1.14.0/build/stlite.js";
 
     mount({
-      requirements: ["plotly", "scipy", "openpyxl", "matplotlib", "fpdf2", "segno"],
+      requirements: ["plotly", "scipy", "openpyxl", "matplotlib", "fpdf2", "segno", "python-pptx"],
       env: { MOVIL: (window.innerWidth < 700 || /Mobi|Android|iPhone/.test(navigator.userAgent)) ? "1" : "0" },
       entrypoint: "app.py",
       disableProgressToasts: true,
@@ -130,6 +132,8 @@
         "motor_fallas.py": { url: "./motor_fallas.py" },
         "narrativa.py": { url: "./narrativa.py" },
         "informe_pdf.py": { url: "./informe_pdf.py" },
+        "informe_ppt.py": { url: "./informe_ppt.py" },
+        "marca.py": { url: "./marca.py" },
         "Datos_Pronostico_Fallas.xlsx": { url: "./Datos_Pronostico_Fallas.xlsx" },
         ".streamlit/config.toml": { url: "./streamlit_config.toml" },
       },
