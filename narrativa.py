@@ -62,7 +62,7 @@ def legible(texto: str) -> str:
 def tipo(texto: str) -> str:
     """Tipo de falla, síntoma o causa raíz de SAP como frase: «NO ACCIONA» → «No acciona»."""
     t = str(texto)
-    return _TILDES.get(t, t.capitalize())
+    return _TILDES.get(t) or re.sub(r"\b(?:lgc|lpc|tub)\d{1,2}\b", lambda m: m.group(0).upper(), t.capitalize(), flags=re.I)
 
 
 def equipo(nombre: str) -> str:
@@ -353,6 +353,39 @@ def lectura_prioridades(t: pd.DataFrame, dias: int, nombre: str, val: pd.DataFra
     if sin_zona >= .05:
         texto += f"\n\nEl {pct(sin_zona)} de los avisos del último año está a nombre de toda la línea: no se puede asignar a una zona y no entra en este orden."
     return texto
+
+
+def lectura_probables(t: pd.DataFrame, dias: int, nombre: str, val: dict, sin_zona: float) -> str:
+    """`t`: combinaciones de zona y tipo de falla con su probabilidad."""
+    col, m = f"P{dias}", t.head(3)
+    texto = (f"En {nombre}, las fallas más probables de los próximos {dias} días son: "
+             + "; ".join(f"**{tipo(r['Tipo']).lower()} en {tipo(r['Zona'])}** ({pct(r[col])})" for _, r in m.iterrows()) + ".")
+    if val:
+        n = val["niveles"].set_index("Nivel").loc["Zona y tipo de falla"]
+        texto += (f"\n\nEn {num(val['fechas'])} fechas pasadas, ocurrió el **{pct(n['Mejores'])}** de las {num(n['Elegidas'])} fallas más probables en los {dias} días siguientes; "
+                  f"eligiéndolas al azar habría sido el {pct(n['Al azar'])}.")
+        a = val["aciertos"]
+        si = [f"el equipo ({pct(a['equipo']['primero'])} al primer intento)"] if a["equipo"]["sirve"] else []
+        si += [f"la causa ({pct(a['causa']['primero'])})"] if a["causa"]["sirve"] else []
+        if si:
+            texto += f" Cuando la combinación tiene al menos 5 avisos, el historial también anticipa {' y '.join(si)}."
+    if sin_zona >= .05:
+        texto += f"\n\nEl {pct(sin_zona)} de los avisos del último año está a nombre de toda la línea y no se puede llevar a este detalle."
+    return texto
+
+
+def lectura_limite(val: dict) -> str:
+    """Qué niveles de detalle superan a mirar solo la línea completa y cuáles no."""
+    nombres = {"equipo": "Equipo", "causa": "Causa", "sintoma": "Síntoma"}
+    lineas = []
+    for k, a in val["aciertos"].items():
+        if a["n"] < 30:
+            lineas.append(f"- **{nombres[k]}**: solo {num(a['n'])} fallas para probarlo, no alcanza. No se muestra.")
+            continue
+        fin = ("Se muestra." if a["sirve"] else "La diferencia no basta para afirmarlo, por eso no se muestra.") if k != "sintoma" else (
+            "Mejora, pero el síntoma se conoce cuando la falla ya ocurrió; no se usa." if a["sirve"] else "No mejora lo suficiente, por eso no se pronostica.")
+        lineas.append(f"- **{nombres[k]}**: el más frecuente acierta el {pct(a['primero'])} de {num(a['n'])} fallas; con solo mirar la línea, el {pct(a['linea'])}. {fin}")
+    return "\n".join(lineas)
 
 
 def lectura_avisos(df: pd.DataFrame, periodo: str) -> str:

@@ -817,6 +817,137 @@ def evidencia_zona(df: pd.DataFrame, corte: pd.Timestamp, proceso: str, zona: st
     }
 
 
+# ── Fallas probables: el mayor detalle que sostienen los avisos ────────────
+
+PLAZOS = (7, 15, 30, 90)
+MIN_CASOS_DETALLE = 30      # fallas de prueba mínimas para mostrar equipo o causa
+MIN_AVISOS_DETALLE = 5      # avisos previos mínimos de la combinación para nombrar su equipo y su causa
+
+
+def _clave(df: pd.DataFrame, columnas: list[str]) -> pd.Series:
+    clave = df[columnas[0]].astype(str)
+    for c in columnas[1:]:
+        clave = clave + "¦" + df[c].astype(str)
+    return clave
+
+
+def _tasas(clave: pd.Series, df: pd.DataFrame, corte: pd.Timestamp, inicios: dict, completa: bool) -> pd.DataFrame:
+    """Fallas esperadas por día de cada clave dentro de su línea, con el mismo cálculo del riesgo por equipo."""
+    partes = []
+    for p, idx in df.groupby("Proceso", sort=False).groups.items():
+        edad = ((corte - df.loc[idx, "inicio"]) / pd.Timedelta(days=1)).clip(lower=0).to_numpy(dtype=float)
+        codigo, nombres = pd.factorize(clave.loc[idx])
+        observado = max((corte - inicios[p]) / pd.Timedelta(days=1), 1.0)
+        partes.append(pd.DataFrame({"Proceso": p, "clave": np.asarray(nombres, dtype=object), "tasa": _tasa_equipos(edad, codigo, len(nombres), observado, completa)}))
+    return pd.concat(partes, ignore_index=True)
+
+
+def con_zona(df: pd.DataFrame, generales: set[str]) -> pd.Series:
+    """Avisos que indican una zona concreta y no toda la línea."""
+    return ~df["zona"].map({z: _nombre_ubicacion(z) in generales for z in df["zona"].unique()}).astype(bool)
+
+
+def fallas_probables(df: pd.DataFrame, corte: pd.Timestamp, inicios: dict, generales: set[str], completa: bool = True) -> pd.DataFrame:
+    """Probabilidad de cada tipo de falla en cada zona para los plazos de `PLAZOS`, con los avisos que la respaldan."""
+    ok = con_zona(df, generales)
+    if not ok.any():
+        return pd.DataFrame()
+    t = _tasas(_clave(df, ["zona", "causa"]), df, corte, inicios, completa)
+    edad = (corte - df["inicio"]) / pd.Timedelta(days=1)
+    g = df[ok].assign(n12=(edad <= 365)[ok], h=df["duracion_h"].clip(lower=0)).groupby(["Proceso", "zona", "causa"]).agg(
+        Avisos=("inicio", "size"), n12=("n12", "sum"), mediana=("h", "median"), ultima=("inicio", "max")).reset_index()
+    g["clave"] = _clave(g, ["zona", "causa"])
+    t = g.merge(t, on=["Proceso", "clave"]).rename(columns={"zona": "Zona", "causa": "Tipo", "n12": "Fallas 12 m", "mediana": "Horas típicas", "ultima": "Última"})
+    for d in PLAZOS:
+        t[f"P{d}"] = prob_zona(t["tasa"] * d)
+    return t.sort_values(["tasa", "Avisos"], ascending=False, ignore_index=True).drop(columns="clave")
+
+
+def _aciertos(df: pd.DataFrame, columnas: list[str], objetivo: str, desde: pd.Timestamp) -> np.ndarray:
+    """Para cada falla desde `desde`: ¿lo más frecuente hasta ese momento era lo que ocurrió? Columnas: primero, entre tres."""
+    salida, codigo = [], pd.factorize(df[objetivo])[0]
+    dia = (df["inicio"].to_numpy(dtype="datetime64[s]").astype(np.int64)) / 86400.0
+    prueba = (df["inicio"] > desde).to_numpy()
+    for idx in df.reset_index(drop=True).groupby(["Proceso", *columnas], sort=False).indices.values():
+        if not prueba[idx].any():
+            continue
+        cod, _ = pd.factorize(codigo[idx])
+        peso, antes = np.zeros(cod.max() + 1), dia[idx[0]]
+        for n, (i, c) in enumerate(zip(idx, cod)):
+            peso *= 0.5 ** ((dia[i] - antes) / VIDA_MEDIA_EQUIPO)
+            antes = dia[i]
+            if prueba[i] and n >= MIN_AVISOS_DETALLE:
+                mejores = np.argsort(-peso, kind="stable")[:3]
+                mejores = mejores[peso[mejores] > 0]
+                salida.append((i, c == mejores[0], c in mejores))
+            peso[c] += 1
+    return np.array(salida, dtype=float).reshape(-1, 3)
+
+
+def validar_detalle(df: pd.DataFrame, corte: pd.Timestamp, dias: int, inicios: dict, generales: set[str], completa: bool = True, cortes: int = 12) -> dict:
+    """Prueba con fechas pasadas de cada nivel de detalle, usando en cada una solo los avisos anteriores.
+
+    `bandas`: probabilidad anunciada y fallas ocurridas de zona + tipo. `niveles`: de la cuarta parte más probable (hasta 20
+    combinaciones), cuántas fallaron, frente a elegir al azar. `aciertos`: con cuánta frecuencia se anticipa equipo, causa y síntoma de una falla.
+    """
+    ok, sin_codigo = con_zona(df, generales), df["equipo"].str.endswith("[No]")
+    definicion = {"Zona": (["zona"], ok), "Zona y tipo de falla": (["zona", "causa"], ok), "Equipo": (["equipo"], ~sin_codigo),
+                  "Equipo y tipo de falla": (["equipo", "causa"], ~sin_codigo), "Equipo, tipo y síntoma": (["equipo", "causa", "sintoma"], ~sin_codigo)}
+    claves = {n: (_clave(df, c), m) for n, (c, m) in definicion.items()}
+    puntos, niveles = [], {n: [] for n in claves}
+    for c in pd.date_range(corte - pd.Timedelta(days=720), corte - pd.Timedelta(days=dias), periods=cortes):
+        activas = df["Proceso"].map(lambda p: (c - inicios[p]).days >= 365)
+        antes, luego = activas & (df["inicio"] <= c), activas & (df["inicio"] > c) & (df["inicio"] <= c + pd.Timedelta(days=dias))
+        if antes.sum() < 20:
+            continue
+        for n, (clave, valida) in claves.items():
+            t = _tasas(clave[antes], df[antes], c, inicios, completa)
+            t = t[pd.MultiIndex.from_frame(t[["Proceso", "clave"]]).isin(pd.MultiIndex.from_arrays([df["Proceso"][antes & valida], clave[antes & valida]]))]
+            if t.empty:
+                continue
+            fallo = pd.MultiIndex.from_frame(t[["Proceso", "clave"]]).isin(pd.MultiIndex.from_arrays([df["Proceso"][luego], clave[luego]]))
+            orden = np.argsort(-t["tasa"].to_numpy(), kind="stable")[:max(1, min(20, len(t) // 4))]
+            niveles[n].append((fallo[orden].mean(), fallo.mean(), len(t), len(orden)))
+            if n == "Zona y tipo de falla":
+                puntos.append(pd.DataFrame({"p": prob_zona(t["tasa"].to_numpy() * dias), "fallo": fallo}))
+    if not puntos:
+        return {}
+    b = pd.concat(puntos)
+    b = b.groupby(pd.cut(b["p"], [0, .05, .10, .25, .50, 1.0], labels=["Hasta 5 %", "5 a 10 %", "10 a 25 %", "25 a 50 %", "Más de 50 %"]), observed=True).agg(
+        casos=("fallo", "size"), anunciada=("p", "mean"), ocurrio=("fallo", "mean"))
+    zona, desde, aciertos = df[ok], corte - pd.Timedelta(days=730), {}
+    for nombre, obj, base in (("equipo", "equipo", zona[~zona["equipo"].str.endswith("[No]")]), ("causa", "detalle_causa", zona), ("sintoma", "sintoma", zona)):
+        base = base.sort_values("inicio", kind="stable")
+        fino, linea = _aciertos(base, ["zona", "causa"], obj, desde), _aciertos(base, [], obj, desde)
+        linea = linea[np.isin(linea[:, 0], fino[:, 0])]                          # la comparación usa las mismas fallas
+        aciertos[nombre] = {"n": len(fino), "primero": float(fino[:, 1].mean()) if len(fino) else 0.0, "tres": float(fino[:, 2].mean()) if len(fino) else 0.0,
+                            "linea": float(linea[:, 1].mean()) if len(linea) else 0.0, "linea3": float(linea[:, 2].mean()) if len(linea) else 0.0}
+        a = aciertos[nombre]                                                     # se muestra solo si supera con holgura a mirar la línea completa
+        dif = a["primero"] - a["linea"]
+        a["sirve"] = a["n"] >= MIN_CASOS_DETALLE and dif > 2 * np.sqrt((a["primero"] * (1 - a["primero"]) + a["linea"] * (1 - a["linea"])) / a["n"])
+    niveles = pd.DataFrame([{"Nivel": n, "Mejores": np.mean([x[0] for x in v]), "Al azar": np.mean([x[1] for x in v]), "Combinaciones": np.mean([x[2] for x in v]), "Elegidas": round(np.mean([x[3] for x in v]))}
+                            for n, v in niveles.items() if v])
+    return {"bandas": b, "niveles": niveles, "aciertos": aciertos, "fechas": len(puntos)}
+
+
+def detalle_probable(df: pd.DataFrame, corte: pd.Timestamp, proceso: str, zona: str, causa: str) -> dict:
+    """Equipos y causas de una combinación, con el peso de cada uno según sus avisos (los recientes cuentan más)."""
+    a = df[(df["Proceso"] == proceso) & (df["zona"] == zona) & (df["causa"] == causa)]
+    a = a.assign(w=0.5 ** ((corte - a["inicio"]) / pd.Timedelta(days=VIDA_MEDIA_EQUIPO)), n=1)
+    def reparto(col, x):
+        g = x.groupby(col)[["w", "n"]].sum().sort_values("w", ascending=False)
+        return g.assign(peso=g["w"] / g["w"].sum())
+    return {"avisos": a.sort_values("inicio", ascending=False), "equipos": reparto("equipo", a[~a["equipo"].str.endswith("[No]")]), "causas": reparto("detalle_causa", a)}
+
+
+def repeticiones(df: pd.DataFrame, corte: pd.Timestamp, dias: int = 30) -> pd.DataFrame:
+    """Por equipo: fallas de los últimos 12 meses que ocurrieron antes de `dias` de la anterior del mismo equipo."""
+    d = df.sort_values("inicio")
+    previa = d["inicio"] - d.groupby(["Proceso", "equipo"])["inicio"].shift()
+    d = d.assign(rep=(previa <= pd.Timedelta(days=dias)) & ((corte - d["inicio"]) <= pd.Timedelta(days=365)))
+    return d.groupby(["Proceso", "equipo"])["rep"].sum().rename("Repetidas").reset_index().rename(columns={"equipo": "Equipo"})
+
+
 def cambios_equipos(df: pd.DataFrame, corte: pd.Timestamp, meses: int = 12, minimo: int = 5,
                     inicio_obs: pd.Timestamp | None = None) -> pd.DataFrame:
     """Equipos cuya cantidad de fallas cambió entre los últimos `meses` y los `meses` anteriores.
