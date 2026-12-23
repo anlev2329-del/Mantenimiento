@@ -18,107 +18,176 @@
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@stlite/browser@1.14.0/build/stlite.css" />
   <style>
     html, body {margin: 0; background: #e6ebf1; font-family: Inter, 'Segoe UI', Arial, sans-serif;}
-    #splash {position: fixed; inset: 0; z-index: 9999; display: grid; grid-template-columns: 264px 1fr; background: #e6ebf1;
-             color: #1d2d3e; transition: opacity .5s ease, visibility .5s;}
-    #splash.oculto {opacity: 0; visibility: hidden;}
-    /* barra lateral, igual a la de la aplicación */
-    .lat {background: #1d2d3e; padding: 20px; display: flex; flex-direction: column; gap: 12px;}
-    .lat .n1 {color: #fff; font-weight: 600; font-size: 1.05rem;}
-    .lat .n2 {color: #9fb4c9; font-size: .74rem; margin-top: -9px;}
-    .mca {display: flex; align-items: center; gap: 6px;} .lat .tl {color: #fff; font-weight: 600; font-size: .92rem; margin-top: 14px;}
-    .lat .sk {background: #26394d;}
-    /* esqueleto del contenido */
-    .cont {padding: 22px 40px; display: flex; flex-direction: column; gap: 14px; overflow: hidden; max-width: 1360px;}
-    .sk {border-radius: 6px; background: #d6dde6; position: relative; overflow: hidden;}
-    .sk::after {content: ""; position: absolute; inset: 0; transform: translateX(-100%);
-                background: linear-gradient(90deg, transparent, rgba(255,255,255,.45), transparent); animation: brillo 1.6s infinite;}
-    .lat .sk::after {background: linear-gradient(90deg, transparent, rgba(255,255,255,.08), transparent);}
-    .tarj {background: #fff; border: 1px solid #c8d1dc; border-radius: 8px; padding: 14px 20px;}
-    .fila {display: flex; gap: 10px;}
-    .kpis {display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px;}
-    .kpis .tarj {height: 118px; background: #f3f6f9; display: flex; flex-direction: column; gap: 10px;}
-    .graf {flex: 1; min-height: 220px; background: #f3f6f9;}
-    @keyframes brillo {to {transform: translateX(100%);}}
-    /* aviso de carga */
-    .aviso {position: fixed; left: calc(132px + 50%); top: 50%; transform: translate(-50%, -50%); width: min(440px, 86vw);
-            background: #fff; border: 1px solid #c8d1dc; border-radius: 8px; box-shadow: 0 8px 28px rgba(29,45,62,.16);
-            padding: 18px 20px 16px;}
-    .aviso .t {font-weight: 600; font-size: .95rem;}
-    .aviso .e {font-size: .85rem; color: #3d5166; margin-top: 10px; display: flex; justify-content: space-between; gap: 10px;}
-    .aviso .e span:last-child {color: #6a7d91; white-space: nowrap;}
-    .barra {height: 4px; background: #e1e7ee; border-radius: 2px; overflow: hidden; margin-top: 8px;}
-    .barra i {display: block; height: 100%; width: 4%; background: #0a6ed1; transition: width 1.2s ease;}
-    .aviso p {margin: 12px 0 0; font-size: .76rem; color: #6a7d91; line-height: 1.45;}
+    .cargando .Toastify {opacity: 0; pointer-events: none;}   /* sus mensajes se leen para saber el avance real */
+    #splash {position: fixed; inset: 0; z-index: 9999; display: grid; grid-template-columns: minmax(320px, 27%) 1fr; background: #e6ebf1;
+             color: #1d2d3e; transition: opacity .45s ease .45s, visibility .1s linear .9s, grid-template-columns .5s ease;}
+    #splash.oculto {opacity: 0; visibility: hidden; pointer-events: none; grid-template-columns: minmax(264px, 0%) 1fr;}
+    #splash.oculto .izq > *, #splash.oculto .der > * {opacity: 0; transition: opacity .2s;}
+    .izq {background: #1d2d3e; color: #e5eaf0; padding: 40px 36px 26px; display: flex; flex-direction: column; box-sizing: border-box; overflow: hidden;}
+    .izq h1 {margin: auto 0 0; font-size: 2.1rem; line-height: 1.15; font-weight: 600; color: #fff; letter-spacing: -.01em;}
+    .izq .que {margin: 14px 0 0; font-size: 1rem; line-height: 1.55; color: #c3d0dd; max-width: 25em;}
+    .avance {margin: 40px 0 auto; max-width: 25em;}
+    .avance .e {font-size: .92rem; color: #fff; min-height: 1.4em;}
+    .riel {height: 4px; background: #34495f; border-radius: 2px; overflow: hidden; margin: 12px 0;}
+    .riel i {display: block; height: 100%; width: 100%; background: #4d9ff0; transform: scaleX(.02); transform-origin: left; transition: transform .6s ease-out;}
+    .avance p {margin: 0; font-size: .82rem; line-height: 1.5; color: #9fb4c9;}
+    .avance button {margin-top: 12px; font: 500 .85rem Inter, 'Segoe UI', sans-serif; color: #fff; background: #2a3d52; border: 1px solid #4a6179; border-radius: 6px; padding: 8px 14px; cursor: pointer;}
+    .autor {display: flex; align-items: center; gap: 6px; font-size: .76rem; color: #9fb4c9;}
+    .der {padding: 40px 44px 26px; display: flex; flex-direction: column; min-width: 0; box-sizing: border-box; overflow: auto;}
+    .pasos {list-style: none; margin: 0; padding: 0; display: flex; gap: 28px; font-size: .95rem; color: #7d8d9e;}
+    .pasos li {flex: 1; padding-top: 12px; border-top: 2px solid #cbd4de; transition: color .4s, border-color .4s;}
+    .pasos li.va {color: #1d2d3e; font-weight: 600; border-color: #0a6ed1;} .pasos li.ya {color: #3d5166; border-color: #a9c8ea;}
+    .lienzo {flex: 1; min-height: 0; position: relative; margin-top: 18px;} .lienzo canvas {position: absolute; inset: 0; width: 100%; height: 100%;}
+    .pie {margin: 12px 0 0; font-size: .78rem; color: #6a7d91;}
+    button:focus-visible {outline: 2px solid #4d9ff0; outline-offset: 2px;}
     @media (max-width: 860px) {
-      #splash {grid-template-columns: 1fr;} .lat {display: none;}
-      .cont {padding: 16px 12px;} .kpis {grid-template-columns: 1fr 1fr;} .kpis .tarj:nth-child(n+5) {display: none;}
-      .aviso {left: 50%;}
+      #splash {grid-template-columns: 1fr; grid-template-rows: max-content 1fr;}
+      #splash.oculto {grid-template-columns: 1fr;}
+      .izq {padding: 20px 18px 14px; overflow: visible;} .izq h1 {margin: 0; font-size: 1.4rem;} .izq .que {display: none;} .avance .riel {margin: 9px 0;} .avance p {font-size: .76rem;}
+      .avance {margin: 12px 0 10px; max-width: none;}  .der {padding: 18px 16px 14px;}
+      .pasos {gap: 10px; font-size: .78rem; line-height: 1.3;} .lienzo {margin-top: 12px;}
     }
+    @media (prefers-reduced-motion: reduce) {#splash, #splash * {transition-duration: .01s !important; transition-delay: 0s !important;}}
   </style>
 </head>
-<body>
+<body class="cargando">
   <div id="splash">
-    <aside class="lat">
-      <div class="n1">Pronóstico de fallas</div>
-      <div class="mca n2"><svg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 32 32' aria-hidden='true'><polyline points='15,16 28,5.5' fill='none' stroke='#4aa3f0' stroke-width='2' stroke-opacity='0.55' stroke-linecap='round' stroke-linejoin='round'/><polyline points='15,16 28,26.5' fill='none' stroke='#4aa3f0' stroke-width='2' stroke-opacity='0.55' stroke-linecap='round' stroke-linejoin='round'/><polyline points='15,16 27,16' fill='none' stroke='#4aa3f0' stroke-width='2.6' stroke-opacity='1' stroke-linecap='round' stroke-linejoin='round'/><polyline points='2,19 6.5,13.5 10.5,18.5 15,16' fill='none' stroke='#ffffff' stroke-width='2.6' stroke-opacity='1' stroke-linecap='round' stroke-linejoin='round'/><circle cx='28' cy='16' r='2.7' fill='#4aa3f0'/></svg>Leonardo Valencia</div>
-      <div class="tl">Filtros</div><div class="sk" style="height:34px"></div><div class="sk" style="height:34px"></div>
-      <div class="tl">Período a pronosticar</div><div class="sk" style="height:6px;margin:14px 0 8px"></div>
-      <div class="tl">Exportar</div><div class="sk" style="height:126px"></div>
-      <div class="tl">Más opciones</div><div class="sk" style="height:126px"></div>
-    </aside>
-    <main class="cont">
-      <div class="fila">
-        <div class="sk" style="height:30px;width:130px"></div><div class="sk" style="height:30px;width:70px"></div>
-        <div class="sk" style="height:30px;width:70px"></div><div class="sk" style="height:30px;width:70px"></div>
+    <section class="izq">
+      <h1>Pronóstico de fallas</h1>
+      <p class="que">Estima cuántas fallas y horas de parada esperar en cada línea, y qué zonas revisar primero.</p>
+      <div class="avance">
+        <div class="e" id="etapa" role="status">Preparando el motor de cálculo</div>
+        <div class="riel"><i id="progreso"></i></div>
+        <p id="espera"></p>
       </div>
-      <div class="tarj">
-        <div class="sk" style="height:11px;width:240px"></div>
-        <div class="sk" style="height:24px;width:min(420px,70%);margin-top:10px"></div>
-        <div class="fila" style="margin-top:16px"><div class="sk" style="height:30px;flex:1"></div><div class="sk" style="height:30px;flex:1"></div>
-          <div class="sk" style="height:30px;flex:1"></div><div class="sk" style="height:30px;flex:1"></div></div>
-      </div>
-      <div class="kpis">
-        <div class="tarj"><div class="sk" style="height:11px;width:60%"></div><div class="sk" style="height:26px;width:45%"></div><div class="sk" style="height:30px"></div></div>
-        <div class="tarj"><div class="sk" style="height:11px;width:60%"></div><div class="sk" style="height:26px;width:45%"></div><div class="sk" style="height:30px"></div></div>
-        <div class="tarj"><div class="sk" style="height:11px;width:60%"></div><div class="sk" style="height:26px;width:45%"></div><div class="sk" style="height:30px"></div></div>
-        <div class="tarj"><div class="sk" style="height:11px;width:60%"></div><div class="sk" style="height:26px;width:45%"></div><div class="sk" style="height:30px"></div></div>
-        <div class="tarj"><div class="sk" style="height:11px;width:60%"></div><div class="sk" style="height:26px;width:45%"></div><div class="sk" style="height:30px"></div></div>
-      </div>
-      <div class="tarj graf"></div>
-    </main>
-    <div class="aviso" role="status" aria-live="polite">
-      <div class="t">Preparando el pronóstico</div>
-      <div class="e"><span id="etapa">Iniciando el motor de cálculo</span><span id="paso">1 de 4</span></div>
-      <div class="barra"><i id="progreso"></i></div>
-      <p>La primera vez tarda 1–2 minutos: el cálculo corre en este navegador y los datos no salen del equipo.
-        Las visitas siguientes cargan más rápido.</p>
-    </div>
+      <div class="autor"><svg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 32 32' aria-hidden='true'><polyline points='15,16 28,5.5' fill='none' stroke='#4aa3f0' stroke-width='2' stroke-opacity='0.55' stroke-linecap='round' stroke-linejoin='round'/><polyline points='15,16 28,26.5' fill='none' stroke='#4aa3f0' stroke-width='2' stroke-opacity='0.55' stroke-linecap='round' stroke-linejoin='round'/><polyline points='15,16 27,16' fill='none' stroke='#4aa3f0' stroke-width='2.6' stroke-opacity='1' stroke-linecap='round' stroke-linejoin='round'/><polyline points='2,19 6.5,13.5 10.5,18.5 15,16' fill='none' stroke='#ffffff' stroke-width='2.6' stroke-opacity='1' stroke-linecap='round' stroke-linejoin='round'/><circle cx='28' cy='16' r='2.7' fill='#4aa3f0'/></svg>Leonardo Valencia</div>
+    </section>
+    <section class="der">
+      <ol class="pasos" id="pasos"><li>Lee el historial de fallas</li><li>Simula miles de futuros posibles</li><li>Mide el rango más probable</li></ol>
+      <div class="lienzo"><canvas id="lienzo" role="img" aria-label="Animación ilustrativa de cómo se construye el pronóstico"></canvas></div>
+      <p class="pie">Animación ilustrativa. Los datos de cada línea aparecen al terminar la carga.</p>
+    </section>
   </div>
   <div id="root"></div>
   <script>
-    const etapas = ["Iniciando el motor de cálculo", "Cargando librerías estadísticas",
-                    "Leyendo los avisos de falla", "Simulando escenarios"];
-    const tiempos = [0, 9000, 30000, 55000];           // avance estimado de cada etapa (ms)
-    const barra = document.getElementById("progreso");
-    const marcar = (i) => {
-      document.getElementById("etapa").textContent = etapas[i];
-      document.getElementById("paso").textContent = `${i + 1} de ${etapas.length}`;
-      barra.style.width = `${Math.min(92, 8 + i * 24)}%`;
-    };
-    const relojes = tiempos.map((t, i) => setTimeout(() => marcar(i), t));
-    const lento = setInterval(() => {                  // avance suave dentro de cada etapa
-      const w = parseFloat(barra.style.width || "4");
-      if (w < 92) barra.style.width = `${w + 0.6}%`;
-    }, 1500);
+    const $ = (id) => document.getElementById(id);
+    // Portada: dibuja cómo se construye un pronóstico con curvas inventadas, sin datos reales. Cada ciclo es distinto
+    let detener = () => {};
+    try {
+      const NAVY = "#1d2d3e", AZUL = "#0a6ed1", FONDO = "#e6ebf1", movil = innerWidth <= 860, NH = 24, NF = 12, N = movil ? 90 : 160, CICLO = 13;
+      const escala = [[15, 130, 146], [107, 179, 189], [170, 182, 195], [221, 145, 128], [185, 52, 36]];
+      const color = (r, a = 1) => {
+        const p = Math.min(3.999, Math.max(0, r) * 4), k = Math.floor(p), c = escala[k].map((v, i) => Math.round(v + (escala[k + 1][i] - v) * (p - k)));
+        return `rgba(${c},${a})`;
+      };
+      const lienzo = $("lienzo"), g = lienzo.getContext("2d"), quieto = matchMedia("(prefers-reduced-motion: reduce)").matches, pasos = [...$("pasos").children];
+      const paso = (t, a, b) => { const x = Math.min(1, Math.max(0, (t - a) / (b - a))); return x * x * (3 - 2 * x); };
+      const azar = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());   // normal estándar
+      let d, t0 = 0, W = 0, H = 0, cuadro = 0;
+      const medir = () => {
+        const r = lienzo.getBoundingClientRect(), z = Math.min(2, devicePixelRatio || 1);
+        W = r.width; H = r.height; lienzo.width = W * z; lienzo.height = H * z; g.setTransform(z, 0, 0, z, 0, 0);
+      };
+      const nuevo = () => {
+        let v = 0; const real = Array.from({length: NH}, () => { v = .35 * v + .24 * azar(); return Math.exp(v); });
+        const esc = Array.from({length: N}, () => { const nivel = .27 * azar(); return Array.from({length: NF}, () => Math.exp(nivel + .16 * azar())); });
+        esc.sort((a, b) => a.reduce((x, y) => x + y) - b.reduce((x, y) => x + y));
+        const col = (i, p) => esc.map((e) => e[i]).sort((a, b) => a - b)[Math.floor(p * (N - 1))], meses = [...Array(NF).keys()], ult = esc.map((e) => e[NF - 1]);
+        const techo = Math.max(...real, ...esc.flat()) * 1.05, y = Array.from({length: 80}, (_, i) => techo * i / 79);
+        const dens = y.map((q) => ult.reduce((s, u) => s + Math.exp(-.5 * ((q - u) / .13) ** 2), 0)), alto = Math.max(...dens);
+        const orden = esc.map((_, i) => i); for (let i = N - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [orden[i], orden[j]] = [orden[j], orden[i]]; }
+        d = {real, esc, orden, techo, y, dens: dens.map((q) => q / alto), pos: y.map((q) => ult.filter((u) => u <= q).length / N),
+             media: meses.map((i) => esc.reduce((s, e) => s + e[i], 0) / N), p10: meses.map((i) => col(i, .1)), p90: meses.map((i) => col(i, .9))};
+        t0 = performance.now();
+      };
+      // Trazo parcial de una serie: avance f de 0 a 1; devuelve la punta
+      const trazo = (xs, ys, f) => {
+        const n = xs.length - 1, q = f * n, k = Math.min(n, Math.floor(q)); let x = xs[k], y = ys[k];
+        g.beginPath(); g.moveTo(xs[0], ys[0]); for (let i = 1; i <= k; i++) g.lineTo(xs[i], ys[i]);
+        if (k < n) { x += (xs[k + 1] - x) * (q - k); y += (ys[k + 1] - y) * (q - k); g.lineTo(x, y); }
+        return [x, y];
+      };
+      const punto = (x, y, r, c) => { g.beginPath(); g.arc(x, y, r, 0, 7); g.fillStyle = c; g.fill(); g.lineWidth = 2; g.strokeStyle = FONDO; g.stroke(); };
+      const dibujar = () => {
+        const t = quieto ? 9 : (performance.now() - t0) / 1000;
+        if (t > CICLO) { nuevo(); cuadro = requestAnimationFrame(dibujar); return; }
+        const arr = 8, aba = H - 8, dx0 = W * (movil ? .82 : .84), fin = dx0 - (movil ? 6 : 12), v = 1 - paso(t, CICLO - .9, CICLO - .1);
+        const X = (i) => 3 + (fin - 9) * i / (NH + NF - 1), Y = (q) => aba - (aba - arr) * q / d.techo;
+        const xh = d.real.map((_, i) => X(i)), xf = [X(NH - 1), ...d.media.map((_, i) => X(NH + i))], ancla = d.real[NH - 1];
+        g.clearRect(0, 0, W, H); g.lineJoin = g.lineCap = "round"; g.lineWidth = 1;
+        for (let i = 0; i <= 6; i++) { const y = aba - (aba - arr) * i / 6; g.strokeStyle = i ? "#d8dfe8" : "#b7c3d0"; g.beginPath(); g.moveTo(0, y); g.lineTo(fin, y); g.stroke(); }
+        g.globalAlpha = v;
+        const zona = paso(t, 1.9, 2.6); g.fillStyle = `rgba(10,110,209,${.07 * zona})`; g.fillRect(xf[0], arr, (fin - xf[0]) * zona, aba - arr);
+        // escenarios: salen uno tras otro del último punto del historial
+        let llegaron = 0; g.lineWidth = movil ? .9 : 1.1;
+        d.orden.forEach((k, j) => {
+          const a = 2.4 + 3.2 * (j / N) ** .8, f = paso(t, a, a + 1.6); if (f <= 0) return; if (f >= 1) llegaron++;
+          const [x, y] = trazo(xf, [ancla, ...d.esc[k]].map(Y), f); g.strokeStyle = color(k / (N - 1), f < 1 ? .8 : .36); g.stroke();
+          if (f < 1) { g.beginPath(); g.arc(x, y, 2, 0, 7); g.fillStyle = color(k / (N - 1)); g.fill(); }
+        });
+        // historial
+        const fh = paso(t, 0, 2.1), [hx, hy] = trazo(xh, d.real.map(Y), fh); g.strokeStyle = NAVY; g.lineWidth = movil ? 2.2 : 3; g.stroke();
+        g.lineTo(hx, aba); g.lineTo(xh[0], aba); g.closePath(); g.fillStyle = "rgba(29,45,62,.05)"; g.fill();
+        if (fh < 1) punto(hx, hy, 5.5, NAVY);
+        // distribución: crece a medida que llegan los escenarios
+        const crece = llegaron / N, D = (q) => dx0 + (W - dx0 - 4) * q * crece;
+        if (crece > 0) {
+          const tono = g.createLinearGradient(0, aba, 0, arr), borde = () => { g.beginPath(); d.y.forEach((q, i) => g[i ? "lineTo" : "moveTo"](D(d.dens[i]), Y(q))); };
+          d.y.forEach((q, i) => tono.addColorStop(Math.min(1, q / d.techo), color(d.pos[i], .8)));
+          borde(); g.lineTo(dx0, arr); g.lineTo(dx0, aba); g.closePath(); g.fillStyle = tono; g.fill(); borde(); g.strokeStyle = NAVY; g.lineWidth = 1.7; g.stroke();
+        }
+        // promedio y rango probable, que se prolongan sobre la distribución
+        const fm = paso(t, 7.1, 8.9), fr = paso(t, 8.5, 9.3), u = NF - 1;
+        if (fm > 0) {
+          const xs = xf.slice(1); g.strokeStyle = NAVY; g.lineWidth = 1.6; g.setLineDash([1.5, 4]); for (const p of [d.p10, d.p90]) { trazo(xs, p.map(Y), fm); g.stroke(); }
+          const ys = [ancla, ...d.media].map(Y); g.setLineDash([]); trazo(xf, ys, fm); g.strokeStyle = "rgba(230,235,241,.85)"; g.lineWidth = 8; g.stroke();
+          g.setLineDash([6, 5]); g.strokeStyle = AZUL; g.lineWidth = movil ? 2.4 : 3; g.stroke(); g.setLineDash([]);
+          xf.forEach((x, i) => { if (i <= fm * NF) punto(x, ys[i], movil ? 3 : 4.5, AZUL); });
+        }
+        if (fr > 0) for (const [q, dash] of [[d.p90[u], [2, 3]], [d.media[u], []], [d.p10[u], [2, 3]]]) {
+          g.setLineDash(dash); g.strokeStyle = NAVY; g.lineWidth = 1.3; g.beginPath(); g.moveTo(dx0, Y(q)); g.lineTo(dx0 + (W - dx0) * fr, Y(q)); g.stroke(); g.setLineDash([]);
+        }
+        g.globalAlpha = 1;
+        const va = t < 2.3 ? 0 : t < 7 ? 1 : 2; pasos.forEach((p, i) => { const c = i < va ? "ya" : i === va ? "va" : ""; if (p.className !== c) p.className = c; });
+        cuadro = requestAnimationFrame(dibujar);
+      };
+      addEventListener("resize", medir); medir(); nuevo(); dibujar();
+      detener = () => { cancelAnimationFrame(cuadro); removeEventListener("resize", medir); };
+    } catch (e) { document.querySelector(".der").style.visibility = "hidden"; }
+
+    // Avance: cada etapa empieza cuando el motor la anuncia; dentro de ella la barra se acerca a su final sin pasarlo
+    const etapas = [["Preparando el motor de cálculo", .02, .12], ["Cargando las herramientas estadísticas", .12, .45],
+                    ["Leyendo los avisos y calculando el pronóstico", .45, .9], ["Armando los gráficos", .9, .98]];
+    const inicio = performance.now(); let etapa = 0, desdeEtapa = inicio, fin = false, previo = 0;
+    try { previo = Number(localStorage.getItem("ingreso_s")) || 0; } catch (e) {}
+    $("espera").textContent = (previo ? `La última vez tardó ${previo} segundos en este equipo. ` : "La primera vez puede tardar un par de minutos. ")
+      + "Los datos se procesan en este navegador, no se envían a un servidor.";
+    const ir = (i) => { if (i > etapa) { etapa = i; desdeEtapa = performance.now(); $("etapa").textContent = etapas[i][0]; } };
+    const reloj = setInterval(() => {
+      const [, a, b] = etapas[etapa], t = (performance.now() - desdeEtapa) / 1000, ritmo = (previo || 45) * (b - a);
+      $("progreso").style.transform = `scaleX(${a + (b - a) * (1 - Math.exp(-1.6 * t / ritmo))})`;
+      if (performance.now() - inicio > 180000 && !$("recargar")) {
+        $("espera").textContent = "Está tardando más de lo habitual. Puede seguir esperando o volver a intentarlo.";
+        const b = document.createElement("button"); b.id = "recargar"; b.textContent = "Volver a intentarlo"; b.onclick = () => location.reload(); $("espera").after(b);
+      }
+    }, 300);
     const listo = () => {
-      relojes.forEach(clearTimeout); clearInterval(lento);
-      document.getElementById("etapa").textContent = "Listo";
-      barra.style.width = "100%";
-      setTimeout(() => document.getElementById("splash").classList.add("oculto"), 350);
+      if (fin) return; fin = true; clearInterval(reloj); vigia.disconnect();
+      $("etapa").textContent = "Listo"; $("progreso").style.transform = "scaleX(1)";
+      try { localStorage.setItem("ingreso_s", Math.round((performance.now() - inicio) / 1000)); } catch (e) {}
+      setTimeout(() => { $("splash").classList.add("oculto"); document.body.classList.remove("cargando"); setTimeout(detener, 1000); }, 350);
     };
-    new MutationObserver((_, obs) => {
-      if (document.querySelector('[data-testid="stMetric"]')) { obs.disconnect(); setTimeout(listo, 600); }
-    }).observe(document.getElementById("root"), { childList: true, subtree: true });
+    const vigia = new MutationObserver(() => {
+      const raiz = $("root"), aviso = document.querySelector(".Toastify")?.textContent || "";
+      if (document.querySelector(".Toastify__toast--error, #root [data-testid=stException]")) return listo();   // que se vea el error
+      if (/Installing packages/.test(aviso)) ir(1);
+      if (etapa === 1 && !aviso) ir(2);
+      if (raiz.querySelector('[data-testid="stSidebar"], [data-testid="stSkeleton"]')) ir(3);
+      if (raiz.querySelector('[data-testid="stMetric"]')) {
+        if (raiz.querySelector(".js-plotly-plot .main-svg")) setTimeout(listo, 300); else setTimeout(listo, 5000);
+      }
+    });
+    vigia.observe(document.body, { childList: true, subtree: true });
   </script>
   <script type="module">
     import { mount } from "https://cdn.jsdelivr.net/npm/@stlite/browser@1.14.0/build/stlite.js";
@@ -127,7 +196,7 @@
       requirements: ["plotly", "scipy", "openpyxl", "matplotlib", "fpdf2", "segno", "python-pptx"],
       env: { MOVIL: (window.innerWidth < 700 || /Mobi|Android|iPhone/.test(navigator.userAgent)) ? "1" : "0" },
       entrypoint: "app.py",
-      disableProgressToasts: true,
+      disableProgressToasts: false,
       files: {
         "app.py": { url: "./app.py" },
         "motor_fallas.py": { url: "./motor_fallas.py" },
@@ -136,6 +205,7 @@
         "informe_ppt.py": { url: "./informe_ppt.py" },
         "marca.py": { url: "./marca.py" },
         "Datos_Pronostico_Fallas.xlsx": { url: "./Datos_Pronostico_Fallas.xlsx" },
+        "fallas_rapido.csv": { url: "./fallas_rapido.csv" },
         "criticidad_abc.csv": { url: "./criticidad_abc.csv" },
         "ubicaciones_abc.csv": { url: "./ubicaciones_abc.csv" },
         "costos_abc.csv": { url: "./costos_abc.csv" },

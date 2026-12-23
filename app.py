@@ -5,6 +5,7 @@ Ejecutar:  streamlit run app.py
 from __future__ import annotations
 
 import html
+import importlib
 from functools import partial
 import io
 import os
@@ -20,8 +21,6 @@ import plotly.io as pio
 import streamlit as st
 from plotly.subplots import make_subplots
 
-import informe_pdf as ip
-import informe_ppt as ippt
 import marca
 import motor_fallas as mf
 import narrativa as nv
@@ -477,7 +476,17 @@ def _desde_matriz() -> None:
 
 @st.cache_data(show_spinner="Leyendo el archivo de fallas…")
 def cargar(contenido: bytes) -> pd.DataFrame:
-    return mf.cargar_fallas(io.BytesIO(contenido))
+    rapido = mf.cargar_fallas_rapido(contenido, Path(__file__).with_name("fallas_rapido.csv"))
+    return mf.cargar_fallas(io.BytesIO(contenido)) if rapido is None else rapido
+
+
+def _informe(tipo: str) -> bytes:
+    """PDF o PowerPoint con todos los temas. Sus librerías se cargan al pedirlo, para no alargar el ingreso."""
+    import informe_pdf as ip
+    if tipo == "pdf":
+        return ip.generar(contexto_informe(), list(ip.SECCIONES))
+    import informe_ppt as ippt
+    return ippt.generar(contexto_informe(), list(ip.SECCIONES))
 
 
 @st.cache_data(show_spinner=False)
@@ -2374,6 +2383,7 @@ if t_val.open:
 # 10. Informe y método
 if t_inf.open:
     with t_inf:
+        import informe_pdf as ip
         seccion("Presentación e informe", "Usan la línea, los filtros y los ajustes seleccionados")
         i1, i2 = st.columns([1.2, 1])
         with i1:
@@ -2394,7 +2404,8 @@ if t_inf.open:
         if st.button("Generar presentación" if es_ppt else "Generar informe PDF", type="primary",
                      icon=":material/slideshow:" if es_ppt else ":material/picture_as_pdf:"):
             with st.spinner("Armando gráficos, textos y tablas…"):
-                st.session_state["informe"] = (firma, (ippt if es_ppt else ip).generar(contexto_informe(autor, notas), list(elegidas or [])))
+                generador = importlib.import_module("informe_ppt") if es_ppt else ip
+                st.session_state["informe"] = (firma, generador.generar(contexto_informe(autor, notas), list(elegidas or [])))
         guardado = st.session_state.get("informe")
         if guardado and guardado[0] == firma:
             st.download_button(f"Descargar {'presentación' if es_ppt else 'informe'} ({num(len(guardado[1]) / 1024)} KB)", guardado[1],
@@ -2484,9 +2495,9 @@ def descarga(formato_arch: str, clave: str, generar, archivo: str, mime: str, ic
 
 caja_descarga.markdown("<div class='paso'>Exportar</div>", unsafe_allow_html=True)
 with caja_descarga.container(key="exportar"):
-    descarga("PowerPoint", "ppt_lateral", lambda: ippt.generar(contexto_informe(), list(ip.SECCIONES)),
+    descarga("PowerPoint", "ppt_lateral", lambda: _informe("ppt"),
              f"presentacion_fallas_{ARCHIVO}.pptx", MIME_PPT, ":material/slideshow:")
-    descarga("PDF", "pdf_lateral", lambda: ip.generar(contexto_informe(), list(ip.SECCIONES)),
+    descarga("PDF", "pdf_lateral", lambda: _informe("pdf"),
              f"informe_fallas_{ARCHIVO}.pdf", "application/pdf", ":material/picture_as_pdf:")
     descarga("Excel", "excel_lateral", reporte_excel, f"pronostico_fallas_{ARCHIVO}.xlsx",
              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ":material/table_view:")

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import unicodedata
 from dataclasses import dataclass, replace
 
@@ -86,8 +87,22 @@ def _unificar(serie: pd.Series) -> pd.Series:
     return serie.map({t: preferida[_sin_tildes(t)] for t in serie.unique()}).astype("string")
 
 
+def cargar_fallas_rapido(contenido: bytes, csv) -> pd.DataFrame | None:
+    """Los mismos datos leídos del CSV de preparar_web.py; None si el CSV no corresponde a ese Excel."""
+    try:
+        with open(csv, encoding="utf-8", newline="") as f:
+            if f.readline().strip() != hashlib.sha256(contenido).hexdigest():
+                return None
+            hoja = pd.read_csv(f, dtype={"Codigo_Activo": "str"}, parse_dates=["Fecha_Inicio_averia", "Fecha_Fin_averia"])
+    except (OSError, ValueError):
+        return None
+    for c in ("Hora_Inicio_averia", "Hora_Fin_averia"):
+        hoja[c] = hoja[c].map(dt.time.fromisoformat, na_action="ignore").astype(object)
+    return cargar_fallas(hoja)
+
+
 def cargar_fallas(fuente) -> pd.DataFrame:
-    df = pd.read_excel(fuente)
+    df = fuente if isinstance(fuente, pd.DataFrame) else pd.read_excel(fuente)
     df.columns = [str(c).strip() for c in df.columns]
     faltan = COLUMNAS_REQUERIDAS - set(df.columns)
     if faltan:
