@@ -47,7 +47,7 @@ def _palabra(w: str, primera: bool) -> str:
 
 def legible(texto: str) -> str:
     """Texto de SAP en mayúsculas → escritura normal, sin tocar códigos."""
-    t = str(texto)
+    t = re.sub(r"\s*\[No\]\s*$", "", str(texto))      # «[No]» = aviso sin código de equipo
     if t != t.upper():
         return t
     n = -1
@@ -317,6 +317,51 @@ def lectura_tipo(df: pd.DataFrame, causa: str, corte: pd.Timestamp, periodo: str
             f"({pct(h / max(df['duracion_h'].sum(), 1e-9))}) en {periodo}. Cada una detiene en promedio **{num(por_falla, 1)}\u00a0h**, {frente}.\n\n"
             f"El síntoma más registrado es **{tipo(sint.index[0]).lower()}** ({num(sint.iloc[0])} avisos, {pct(sint.iloc[0] / n)}) y la causa raíz "
             f"más anotada en SAP, **{tipo(raiz.index[0]).lower()}** ({num(raiz.iloc[0])}, {pct(raiz.iloc[0] / n)}).")
+
+
+def promedio(x: float) -> str:
+    """Promedio con un decimal; con dos si está casi en un entero: «3,97» deja claro que 4 lo supera, «4,0» no."""
+    return num(x, 2 if 0 < abs(x - round(x)) < 0.05 else 1)
+
+
+def lectura_cuadrantes(t: pd.DataFrame, mp: float, mh: float, nombre: str, periodo: str, cuadrante: str,
+                       grupo: tuple[str, str, str], rotulo, referencia: str) -> str:
+    """Qué muestra el gráfico de paradas y horas. `cuadrante` es el nombre del grupo por encima en ambas medidas;
+    `grupo` es (singular, plural, artículo) de lo que representa cada punto y `rotulo` escribe su nombre."""
+    uno, varios, articulo = grupo
+    ninguno = "Ninguna" if articulo == "Las" else "Ninguno"
+    paradas, horas = t["Paradas"].sum(), t["Horas"].sum()
+
+    def cifras(r) -> str:
+        return f"{num(r['Paradas'])} parada{'s' if r['Paradas'] != 1 else ''}, {num(r['Horas'], 1)} h"
+
+    texto = (f"{periodo}, {nombre} registró **{num(paradas)} parada{'s' if paradas != 1 else ''}** y **{cuanto(horas)} horas de parada** "
+             f"en **{num(len(t))} {varios if len(t) != 1 else uno}**. ")
+    prom = f"el promedio por {uno} en paradas ({promedio(mp)}) y en horas ({promedio(mh)} h)"
+    if len(t) <= 3:
+        return (texto + "; ".join(f"**{rotulo(r['Nombre'])}** ({cifras(r)}) está en «{r['Cuadrante'].lower()}»" for _, r in t.iterrows())
+                + f". La referencia es {prom} de {referencia}.")
+    g = t[t["Cuadrante"] == cuadrante]
+    if g.empty:
+        return texto + (f"{ninguno} supera a la vez {prom}. {articulo} de más horas: "
+                        + ", ".join(f"**{rotulo(r['Nombre'])}** ({cifras(r)})" for _, r in t.head(3).iterrows()) + ".")
+    s = "" if len(g) == 1 else "n"
+    texto += (f"**{num(len(g))}** supera{s} a la vez {prom}: suma{s} el **{pct(g['Paradas'].sum() / max(paradas, 1))}** de las paradas y el "
+              f"**{pct(g['Horas'].sum() / max(horas, 1e-9))}** de las horas. ")
+    return texto + ("Es " if len(g) == 1 else "Las de más horas en ese cuadrante son " if articulo == "Las" else "Los de más horas en ese cuadrante son ") + ", ".join(
+        f"**{rotulo(r['Nombre'])}** ({cifras(r)})" for _, r in g.head(4).iterrows()) + "."
+
+
+def posicion_linea(comp: pd.DataFrame, proceso: str, horizonte: int) -> str:
+    """En qué cuadrante queda la línea elegida frente a las demás, con sus cifras y los promedios."""
+    f = comp[comp["Proceso"] == proceso].iloc[0]
+    mp, mh = comp["Fallas media"].mean(), comp["Horas media"].mean()
+    lado = lambda v, m: "por encima" if v > m else "por debajo"  # noqa: E731
+    a, b = lado(f["Fallas media"], mp), lado(f["Horas media"], mh)
+    donde = f"{a} del promedio en ambas" if a == b else f"{a} del promedio en fallas y {b} en horas"
+    return (f"Para los próximos {horizonte} meses se esperan en **{proceso}** **{num(f['Fallas media'])} fallas** y "
+            f"**{num(f['Horas media'])} horas de parada**. Frente a las demás líneas queda **{donde}** "
+            f"(promedio por línea: {num(mp)} fallas y {num(mh)} h).")
 
 
 def lectura_comparativo(comp: pd.DataFrame) -> str:

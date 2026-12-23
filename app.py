@@ -5,6 +5,7 @@ Ejecutar:  streamlit run app.py
 from __future__ import annotations
 
 import html
+from functools import partial
 import io
 import os
 import re
@@ -195,6 +196,14 @@ st.markdown(
     .st-key-opciones [data-testid="stExpander"] summary:hover {background: #30465d;}
     .st-key-opciones [data-testid="stExpander"] summary p {font-size: .88rem; font-weight: 500; color: #e5eaf0;}
     .st-key-quitar button {padding: 0; min-height: 0; color: #7ab8f5;} .st-key-quitar button p {font-size: .82rem;}
+    /* cuadrantes: resumen que hace también de leyenda */
+    .cuad {display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 2px 0 12px;}
+    .cuad > div {background: #f3f6f9; border: 1px solid #c9d4df; border-radius: 8px; padding: 12px 16px;}
+    .cuad .q {display: flex; align-items: baseline; gap: 8px; font-size: .84rem; font-weight: 600; color: #1d2d3e; line-height: 1.3;}
+    .cuad .q i {flex: 0 0 10px; height: 10px; border-radius: 50%;}
+    .cuad .v {font-size: 1.05rem; font-weight: 600; color: #1d2d3e; margin-top: 8px;}
+    .cuad .d {font-size: .8rem; color: #556b82; margin-top: 2px;}
+    @media (max-width: 900px) {.cuad {grid-template-columns: 1fr 1fr; gap: 8px;} .cuad > div {padding: 10px 12px;}}
     .qr {background: #fff; border-radius: 6px; padding: 8px; text-align: center; margin-bottom: 8px;}
     .qr svg {display: block; width: 100%; max-width: 190px; height: auto; margin: 0 auto;}
     /* ---------- Celular ---------- */
@@ -394,6 +403,33 @@ def _desde_pareto() -> None:
             return
 
 
+def _abrir_detalle(por: str, nombre_: str) -> None:
+    """Desde los cuadrantes: un equipo abre su ficha; una causa o un tipo de falla, la lista de sus paradas."""
+    if por == "equipo":
+        _abrir_equipo(nombre_)
+    else:
+        st.session_state["_abrir_causa"] = (por, nombre_)
+
+
+def _desde_cuadrante(por: str) -> None:
+    lista = st.session_state.get("_cuad_puntos", [])
+    for pt in _puntos(f"cuadrante_{por}"):
+        i = pt.get("point_index", pt.get("point_number"))
+        if i is not None and i < len(lista):
+            _abrir_detalle(por, lista[i])
+            return
+
+
+def _desde_tabla_cuadrante(por: str) -> None:
+    try:
+        filas = list(st.session_state[f"tabla_cuad_{por}"]["selection"]["rows"])
+    except (KeyError, TypeError):
+        return
+    lista = st.session_state.get("_cuad_tabla", [])
+    if filas and filas[0] < len(lista):
+        _abrir_detalle(por, lista[filas[0]])
+
+
 def _desde_selector_equipo() -> None:
     _abrir_equipo(st.session_state.get("ficha_eq"))
 
@@ -575,6 +611,10 @@ with caja_alcance:
     equipos = st.multiselect("Equipo", key="equipos", options=base["equipo"].value_counts().index.tolist(), format_func=nv.legible,
                              placeholder="Todos los equipos", help="Ordenados de más a menos fallas. Deje vacío para ver la línea completa.")
     unidad = base[base["equipo"].isin(equipos)] if equipos else base
+    # Referencias de los cuadrantes: el filtro sobre lo que se está graficando no cambia el promedio con que se compara.
+    ref_equipos = base
+    ref_causas = datos[(datos["Proceso"] == proceso) & (datos["inicio"] >= pd.Timestamp(desde))]
+    ref_causas = ref_causas[ref_causas["equipo"].isin(equipos)] if equipos else ref_causas
     n_eq = unidad["equipo"].nunique()
     st.markdown(f"<p class='nota'><b>{num(len(unidad))}</b> falla{'s' if len(unidad) != 1 else ''} en <b>{num(n_eq)}</b> "
                 f"equipo{'s' if n_eq != 1 else ''}</p>", unsafe_allow_html=True)
@@ -938,7 +978,7 @@ def ficha_equipo(eq: str) -> None:
     c[3].metric("Cada falla detiene", _f(f["MTTR (h)"], 1, " h"), border=True)
     st.markdown(
         f"Falló **{num(len(hist_eq))} veces** desde {nv.mes(hist_eq['inicio'].iloc[0])}; la última fue el "
-        f"**{hist_eq['inicio'].iloc[-1]:%d/%m/%Y}** (hace {num(f['Días sin falla'])} días). Con su ritmo de fallas, dando más "
+        f"**{hist_eq['inicio'].iloc[-1]:%d/%m/%Y}** (hace {num(f['Días sin falla'])} día{'s' if round(f['Días sin falla']) != 1 else ''}). Con su ritmo de fallas, dando más "
         f"peso a lo reciente, la probabilidad de que falle en los próximos {ventana} días es **{pct(f['Prob. falla'])}**; en "
         f"promedio se esperan **{_f(f['Fallas esperadas'], 2)} fallas** y **{_f(f['Horas esperadas'], 1, ' h')}** de parada.")
     fig = go.Figure()
@@ -958,10 +998,256 @@ def ficha_equipo(eq: str) -> None:
                     width="stretch", theme=None, config=CONFIG_GRAF)
     ult = hist_eq.tail(8).iloc[::-1][["inicio", "duracion_h", "causa", "sintoma", "detalle_causa"]]
     ult.columns = ["Fecha", "Horas", "Tipo de falla", "Síntoma", "Causa raíz"]
+    for col in ("Tipo de falla", "Síntoma", "Causa raíz"):
+        ult[col] = ult[col].map(nv.tipo)
     st.dataframe(ult, hide_index=True, width="stretch", column_config={
         "Fecha": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm"),
         "Horas": st.column_config.NumberColumn(format="%.1f")})
     st.caption("Últimos 8 avisos del equipo.")
+
+
+# ── Cuadrantes: paradas y horas de cada equipo ─────────────────────────────
+
+COLOR_CUAD = dict(zip(mf.CUADRANTES, (AZUL, AMBAR, TEAL, "#9aa9b8")))
+
+
+def _rotulos(px: np.ndarray, py: np.ndarray, nombres: list[str], radio: float, letra: float, ancho: float, alto: float,
+             tope: int, orden: np.ndarray, raya_x: float, raya_y: float) -> list[tuple[int, str]]:
+    """Elige qué puntos llevan nombre y a qué lado, sin que un texto pise otro texto, otro punto ni las líneas de promedio.
+
+    Coordenadas en píxeles; `orden` son los puntos candidatos, del más al menos importante.
+    """
+    ocupado: list[tuple[float, float, float, float]] = []
+    salida = []
+    for i in orden:
+        w, h = len(nombres[i]) * letra * .57 + 4, letra * 1.35
+        for lado in ("derecha", "izquierda", "arriba", "abajo"):
+            x0 = {"derecha": px[i] + radio + 3, "izquierda": px[i] - radio - 3 - w}.get(lado, px[i] - w / 2)
+            y0 = {"arriba": py[i] + radio + 2, "abajo": py[i] - radio - 2 - h}.get(lado, py[i] - h / 2)
+            caja = (x0, y0, x0 + w, y0 + h)
+            if x0 < 2 or caja[2] > ancho - 2 or y0 < 2 or caja[3] > alto - 2:
+                continue
+            if x0 < raya_x < caja[2] or y0 < raya_y < caja[3]:
+                continue
+            if any(caja[0] < c[2] and c[0] < caja[2] and caja[1] < c[3] and c[1] < caja[3] for c in ocupado):
+                continue
+            dentro = (px > x0 - radio) & (px < caja[2] + radio) & (py > y0 - radio * .8) & (py < caja[3] + radio * .8)
+            dentro[i] = False
+            if dentro.any():
+                continue
+            ocupado.append(caja)
+            salida.append((i, lado))
+            break
+        if len(salida) >= tope:
+            break
+    return salida
+
+
+def _lados(puntos: list[tuple[float, float, float]], anchos: list[float], alto_t: float, ancho: float, alto: float,
+           raya_x: float, raya_y: float) -> list[str]:
+    """Lado del rótulo de cada burbuja (x, y, radio en píxeles) con el menor número de choques entre rótulos, burbujas, línea y bordes."""
+    opciones = ("derecha", "izquierda", "abajo", "arriba")
+
+    def caja(i: int, lado: str) -> tuple[float, float, float, float]:
+        x, y, r = puntos[i]
+        x0 = {"derecha": x + r, "izquierda": x - r - anchos[i]}.get(lado, x - anchos[i] / 2)
+        y0 = {"arriba": y + r, "abajo": y - r - alto_t}.get(lado, y - alto_t / 2)
+        return x0, y0, x0 + anchos[i], y0 + alto_t
+
+    def comun(a, b) -> float:
+        return max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
+
+    def costo(i: int, lado: str, elegido: list[str]) -> float:
+        c = caja(i, lado)
+        fuera = max(0, -c[0]) + max(0, c[2] - ancho) + max(0, 16 - c[1]) + max(0, c[3] - alto + 16)
+        otros = sum(comun(c, caja(k, elegido[k])) + comun(c, (x - r, y - r, x + r, y + r))
+                    for k, (x, y, r) in enumerate(puntos) if k != i)
+        return 60 * fuera + 5 * otros + 150 * (c[0] < raya_x < c[2]) + 150 * (c[1] < raya_y < c[3]) + opciones.index(lado)
+
+    soluciones = []
+    for inicial_ in opciones:                       # varios puntos de partida: evita quedarse en un acomodo a medias
+        elegido = [inicial_] * len(puntos)
+        for _ in range(4):
+            for i in range(len(puntos)):
+                elegido[i] = min(opciones, key=lambda lado: costo(i, lado, elegido))
+        soluciones.append((sum(costo(i, l_, elegido) for i, l_ in enumerate(elegido)), elegido))
+    return min(soluciones, key=lambda r: r[0])[1]
+
+
+def grafico_cuadrantes(t: pd.DataFrame, mp: float, mh: float, titulo: str, sub: str, rotulo) -> go.Figure:
+    """Cada punto es una causa, un tipo de falla o un equipo: paradas (horizontal) y horas (vertical), en escala logarítmica con cifras reales en los ejes."""
+    alto = 560
+    ancho_px, alto_px = (300, 370) if MOVIL else (940, 440)
+    radio, letra = (4.5, 9.5) if MOVIL else (6.5, 11.5)
+    piso = max(min(t.loc[t["Horas"] > 0, "Horas"].min() if (t["Horas"] > 0).any() else .1, mh / 3), .05)
+    ly = np.log10(t["Horas"].clip(lower=piso).to_numpy(float))
+    lx = np.log10(t["Paradas"].to_numpy(float))
+    cx, cy = np.log10(mp), np.log10(max(mh, piso))
+    x0, x1 = min(lx.min(), cx) - .12, max(lx.max(), cx, np.log10(3)) + .14
+    y0, y1 = min(ly.min(), cy), max(ly.max(), cy)
+    y0, y1 = y0 - .13 * (y1 - y0 + .3), y1 + .16 * (y1 - y0 + .3)
+    # Varios comparten el mismo número de paradas: se separan un poco de lado para que se vean todos.
+    paso = 2 * radio * (x1 - x0) / ancho_px
+    x = lx.copy()
+    for v in np.unique(lx):
+        idx = np.flatnonzero(lx == v)
+        siguiente = np.log10(10 ** v + 1) - v
+        libre = min(.42 * siguiente, .8 * abs(v - cx) if abs(v - cx) > 1e-9 else .42 * siguiente, 5 * paso)
+        puestos: list[tuple[float, float]] = []
+        for k in idx[np.argsort(-ly[idx])]:
+            for d in sorted(np.linspace(-libre, libre, 11), key=abs):
+                if all(np.hypot((d - a) / (x1 - x0) * ancho_px, (ly[k] - b) / (y1 - y0) * alto_px) >= 1.7 * radio for a, b in puestos):
+                    break
+            puestos.append((d, ly[k]))
+            x[k] = v + d
+    fig = go.Figure(go.Scatter(
+        x=10 ** x, y=10 ** ly, mode="markers", showlegend=False, cliponaxis=False,
+        marker=dict(size=2 * radio, color=[COLOR_CUAD[q] for q in t["Cuadrante"]], opacity=.9, line=dict(color=FONDO, width=1.5)),
+        customdata=np.stack([t["Nombre"].map(rotulo), t["Paradas"], t["Horas"], t["Horas por parada"], t["Cuadrante"],
+                             t["Tipo"].map(nv.tipo), t["Equipos"]], axis=-1),
+        hovertemplate="<b>%{customdata[0]}</b><br>Paradas: %{customdata[1]:,.0f}<br>Horas de parada: %{customdata[2]:,.1f}"
+                      "<br>Horas por parada: %{customdata[3]:,.1f}<br>Tipo de falla más frecuente: %{customdata[5]}<br>Equipos: %{customdata[6]:,.0f}"
+                      "<br>%{customdata[4]}<extra></extra>"))
+    fig.add_shape(type="rect", xref="paper", yref="paper", x0=(cx - x0) / (x1 - x0), x1=1, y0=(cy - y0) / (y1 - y0), y1=1,
+                  fillcolor=rgba(AZUL, .07), line_width=0, layer="below")
+    raya = dict(color="#8fa0b1", dash="6px,4px", width=1.2)
+    fig.add_vline(x=mp, line=raya, layer="below"); fig.add_hline(y=max(mh, piso), line=raya, layer="below")
+    for q, (px_, py_) in zip(mf.CUADRANTES, ((1, 1), (0, 1), (1, 0), (0, 0))):
+        fig.add_annotation(xref="paper", yref="paper", x=px_, y=py_, xanchor="right" if px_ else "left", yanchor="top" if py_ else "bottom",
+                           text=q.replace(" y ", "<br>y ").replace(", ", ",<br>") if MOVIL else q, align="right" if px_ else "left",
+                           showarrow=False, font=dict(color="#556b82", size=9.5 if MOVIL else 12))
+    fig.add_annotation(xref="x", yref="paper", x=cx, y=1, yanchor="bottom", text=f"Promedio: {nv.promedio(mp)}", showarrow=False,
+                       font=dict(color="#556b82", size=9.5 if MOVIL else 11.5))
+    fig.add_annotation(xref="paper", yref="y", x=1, y=cy, xanchor="right", yanchor="bottom", text=f"Promedio: {nv.promedio(mh)} h",
+                       showarrow=False, font=dict(color="#556b82", size=9.5 if MOVIL else 11.5))
+    cortos = [n if len(n) <= (20 if MOVIL else 34) else n[:19 if MOVIL else 33].rstrip() + "…" for n in t["Nombre"].map(rotulo)]
+    en_px = (x - x0) / (x1 - x0) * ancho_px, (ly - y0) / (y1 - y0) * alto_px
+    # Se nombran los puntos por encima de algún promedio; los demás solo si son pocos en total.
+    rango = t["Cuadrante"].map({q: k for k, q in enumerate(mf.CUADRANTES)}).to_numpy()
+    orden = np.lexsort((-ly, rango))
+    orden = orden if len(t) <= 12 else orden[rango[orden] < 3]
+    for i, lado in _rotulos(*en_px, cortos, radio, letra, ancho_px, alto_px - (30 if MOVIL else 22), 6 if MOVIL else 16, orden,
+                            (cx - x0) / (x1 - x0) * ancho_px, (cy - y0) / (y1 - y0) * alto_px):
+        fig.add_annotation(x=x[i], y=ly[i], text=cortos[i], showarrow=False, font=dict(color=NAVY, size=letra),
+                           xanchor={"derecha": "left", "izquierda": "right"}.get(lado, "center"),
+                           yanchor={"arriba": "bottom", "abajo": "top"}.get(lado, "middle"),
+                           xshift={"derecha": radio, "izquierda": -radio}.get(lado, 0), yshift={"arriba": radio, "abajo": -radio}.get(lado, 0))
+    marcas = [v for v in ((1, 2, 3, 4, 5, 6, 8, 10) if t['Paradas'].max() <= 10 else (1, 2, 3, 5, 10, 20, 50, 100, 200, 500)) if x0 <= np.log10(v) <= x1]
+    marcas_y = [v for v in (.1, .2, .5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000) if y0 <= np.log10(v) <= y1]
+    if len(marcas_y) > 8:
+        marcas_y = [v for v in marcas_y if round(np.log10(v), 6) % 1 == 0]
+    fig = estilo(fig, alto, titulo, sub + (". Toque un punto para ver sus cifras y otra vez para abrir el detalle" if MOVIL else ". Clic en un punto para abrir el detalle"))
+    fig.update_layout(hovermode="closest", margin_t=fig.layout.margin.t + 18)
+    fig.update_xaxes(type="log", range=[x0, x1], tickvals=marcas, ticktext=[num(v) for v in marcas], showgrid=False, title="Número de paradas")
+    fig.update_yaxes(type="log", range=[y0, y1], tickvals=marcas_y, ticktext=[num(v, 1 if v < 1 else 0) for v in marcas_y], title="Horas de parada")
+    return fig
+
+
+# Qué representa cada punto: columna → (opción del selector, (singular, plural, artículo), cómo se escribe el nombre)
+VISTAS_CUAD = {
+    "detalle_causa": ("Causa", ("causa", "causas", "Las"), nv.tipo),
+    "causa": ("Tipo de falla", ("tipo de falla", "tipos de falla", "Los"), nv.tipo),
+    "equipo": ("Equipo", ("equipo", "equipos", "Los"), nv.equipo),
+}
+
+
+def cuadrantes_linea() -> None:
+    """Paradas, horas y cuadrante de cada causa (o tipo de falla, o equipo) de la línea elegida, con los filtros de la barra lateral."""
+    seccion(f"{proceso}: causas, paradas y horas", "Datos reales de los avisos de SAP, con los filtros elegidos en la barra lateral")
+    a, b = st.columns([1, 1.6])
+    por = a.segmented_control("Ver por", list(VISTAS_CUAD), key=inicial("por_cuad", "detalle_causa"),
+                              format_func=lambda c: VISTAS_CUAD[c][0]) or "detalle_causa"
+    per = b.segmented_control("Período", ["12m", "todo"], key=inicial("per_cuad", "12m"),
+                              format_func={"12m": "Últimos 12 meses", "todo": "Todo el historial"}.get) or "12m"
+    opcion, grupo, rotulo = VISTAS_CUAD[por]
+    uno, varios, articulo = grupo
+    dias = 365 if per == "12m" else None
+    t, mp, mh = mf.cuadrantes(unidad, CORTE, por, dias, ref_equipos if por == "equipo" else ref_causas)
+    if t.empty:
+        st.info("No hay paradas en este período con los filtros elegidos. Pruebe con todo el historial.")
+        return
+    referencia = ("los equipos elegidos" if equipos and por != "equipo" else
+                  "la línea con los tipos de falla elegidos" if causas and por == "equipo" else "toda la línea")
+    conclusion("info", nv.lectura_cuadrantes(
+        t, mp, mh, proceso if not (causas or equipos) else f"la selección de {proceso}",
+        "En los últimos 12 meses" if per == "12m" else f"Desde {nv.mes(inicio_obs)}", mf.CUADRANTES[0], grupo, rotulo, referencia))
+    tot_p, tot_hr = t["Paradas"].sum(), max(t["Horas"].sum(), 1e-9)
+    tarjetas = ""
+    for q in mf.CUADRANTES:
+        g = t[t["Cuadrante"] == q]
+        tarjetas += (f"<div><div class='q'><i style='background:{COLOR_CUAD[q]}'></i>{q}</div>"
+                     f"<div class='v'>{num(len(g))} {uno if len(g) == 1 else varios}</div>"
+                     f"<div class='d'>{num(g['Paradas'].sum())} parada{'s' if g['Paradas'].sum() != 1 else ''} ({pct(g['Paradas'].sum() / tot_p)})</div>"
+                     f"<div class='d'>{num(g['Horas'].sum(), 1)} h ({pct(g['Horas'].sum() / tot_hr)})</div></div>")
+    st.markdown(f"<div class='cuad'>{tarjetas}</div>", unsafe_allow_html=True)
+    st.session_state["_cuad_puntos"] = t["Nombre"].tolist()
+    un = "una" if articulo == "Las" else "un"
+    grafico(grafico_cuadrantes(t, mp, mh, f"Frecuencia y horas de parada por {uno}",
+                               f"Cada punto es {un} {uno}. Más a la derecha, más paradas; más arriba, más horas", rotulo),
+            key=f"cuadrante_{por}", on_select=partial(_desde_cuadrante, por), selection_mode="points")
+
+    ver = st.pills("Cuadrante", mf.CUADRANTES, key=inicial("ver_cuad", None), label_visibility="collapsed")
+    v = t[t["Cuadrante"] == ver] if ver else t
+    st.session_state["_cuad_tabla"] = v["Nombre"].tolist()
+    v = v.assign(Nombre=v["Nombre"].map(nv.legible if por == "equipo" and not MOVIL else rotulo), Tipo=v["Tipo"].map(nv.tipo))
+    v = v[["Nombre", "Paradas", "Horas", "Horas por parada", "Cuadrante",
+           *(["Tipo"] if por != "causa" else []), *(["Equipos"] if por != "equipo" else []), "Última parada"]].round(1)
+    st.dataframe(v, hide_index=True, width="stretch", height=min(36 * (len(v) + 1) + 2, 398), key=f"tabla_cuad_{por}",
+                 on_select=partial(_desde_tabla_cuadrante, por), selection_mode="single-row", column_config={
+        "Nombre": st.column_config.TextColumn(opcion, **({"width": 165} if MOVIL else {})),
+        "Paradas": st.column_config.NumberColumn(format="%.0f"),
+        "Horas": st.column_config.NumberColumn("Horas de parada", format="localized"),
+        "Horas por parada": st.column_config.NumberColumn(format="localized"),
+        "Tipo": st.column_config.TextColumn("Tipo de falla más frecuente"),
+        "Equipos": st.column_config.NumberColumn("Equipos con esta falla", format="%.0f"),
+        "Última parada": st.column_config.DatetimeColumn(format="DD/MM/YYYY")})
+    cero = int((t["Horas"] <= 0).sum())
+    como_leer(
+        "- **Paradas**: avisos de falla en el período. **Horas**: suma de lo que duraron.\n"
+        + ("- **Causa**: la causa raíz escrita en el aviso de SAP, tal como se registró.\n" if por == "detalle_causa" else "")
+        + f"- **Cuadrantes**: las líneas punteadas son el promedio por {uno} de {referencia}: {nv.promedio(mp)} paradas y {nv.promedio(mh)} horas. "
+        f"Solo cuentan {articulo.lower()} que tienen al menos una parada en el período.\n"
+        "- **Escala**: los ejes avanzan por multiplicación (1, 10, 100) para que se distingan tanto los valores pequeños como los grandes. "
+        "Los puntos con el mismo número de paradas se dibujan ligeramente separados; la cifra exacta aparece al tocar el punto y en la tabla."
+        + (f"\n- **Sin horas**: {cero} {uno if cero == 1 else varios} sin duración registrada aparece{'n' if cero != 1 else ''} en la parte baja del gráfico." if cero else ""))
+
+
+@st.dialog("Detalle de las paradas", width="large")
+def ficha_causa(por: str, valor: str) -> None:
+    """Las paradas de una causa o tipo de falla en el período elegido en los cuadrantes."""
+    doce = st.session_state.get("per_cuad") != "todo"
+    u = unidad[unidad[por] == valor]
+    u = u[(CORTE - u["inicio"]) <= pd.Timedelta(days=365)] if doce else u
+    if u.empty:
+        st.info("No hay paradas de esta causa con los filtros actuales.")
+        return
+    t, mp, mh = mf.cuadrantes(u, CORTE, por, 365 if doce else None, ref_causas)
+    f, uno = t.iloc[0], VISTAS_CUAD[por][1][0]
+    st.markdown(f"<div class='sec' style='margin-top:0'><div class='sec-t'>{html.escape(nv.tipo(valor))}</div>"
+                f"<div class='sec-s'>{proceso} · {'últimos 12 meses' if doce else 'todo el historial'} · Cuadrante: {f['Cuadrante'].lower()} "
+                f"(promedio por {uno}: {nv.promedio(mp)} paradas y {nv.promedio(mh)} h)</div></div>", unsafe_allow_html=True)
+    with st.container(key="kpis_ficha"):
+        c = st.columns(4)
+    c[0].metric("Paradas", num(f["Paradas"]), border=True)
+    c[1].metric("Horas de parada", f"{num(f['Horas'], 1)} h", border=True)
+    c[2].metric("Horas por parada", f"{num(f['Horas por parada'], 1)} h", border=True)
+    c[3].metric("Equipos", num(f["Equipos"]), border=True)
+    eq = u.groupby("equipo")["duracion_h"].agg(["size", "sum"]).sort_values(["sum", "size"]).tail(8)
+    fig = go.Figure(go.Bar(
+        y=[_partir(nv.equipo(e), 24) if MOVIL else nv.equipo(e)[:44] for e in eq.index], x=eq["sum"], orientation="h", marker_color=AZUL, marker_cornerradius=4, width=.6,
+        text=[f"{num(h, 1)} h · {num(n)} parada{'s' if n != 1 else ''}" for n, h in zip(eq["size"], eq["sum"])], textposition="outside", cliponaxis=False,
+        textfont=dict(color=NAVY), hovertemplate="%{y}: %{text}<extra></extra>"))
+    fig = barras_h(estilo(fig, 110 + 34 * len(eq), "Equipos con más horas por " + ("esta causa" if por == "detalle_causa" else "este tipo de falla")))
+    fig.update_xaxes(range=[0, max(eq["sum"].max(), .1) * (1.7 if MOVIL else 1.3)])
+    grafico(fig)
+    st.markdown("**Paradas registradas**")
+    otra = "detalle_causa" if por == "causa" else "causa"
+    lista = u.sort_values("inicio", ascending=False)[["inicio", "duracion_h", "equipo", "sintoma", otra]]
+    lista = lista.assign(equipo=lista["equipo"].map(nv.legible), sintoma=lista["sintoma"].map(nv.tipo), **{otra: lista[otra].map(nv.tipo)})
+    st.dataframe(lista, hide_index=True, width="stretch", height=min(36 * (len(lista) + 1) + 2, 330), column_config={
+        "inicio": st.column_config.DatetimeColumn("Fecha", format="DD/MM/YYYY HH:mm"),
+        "duracion_h": st.column_config.NumberColumn("Horas", format="%.1f"), "equipo": "Equipo", "sintoma": "Síntoma",
+        otra: "Causa" if por == "causa" else "Tipo de falla"})
 
 
 # ── Pestañas (solo se calcula y dibuja la que está abierta) ────────────────
@@ -970,7 +1256,7 @@ alcance = abs(hash((proceso, tuple(causas), tuple(equipos), horizonte, str(desde
 
 # Los valores escritos en una pestaña se conservan aunque esa pestaña no esté abierta.
 PERSISTENTES = ("meta_mes_", "presupuesto_", "meta_total_", "plan_", "umbral_", "mes_exp_", "secciones_pdf",
-                "autor_pdf", "notas_pdf", "formato_inf", "per_causas", "medir", "ver_val", "ver_pron")
+                "autor_pdf", "notas_pdf", "formato_inf", "per_causas", "per_cuad", "por_cuad", "ver_cuad", "medir", "ver_val", "ver_pron")
 for clave in list(st.session_state):
     if str(clave).startswith(PERSISTENTES):
         st.session_state[clave] = st.session_state[clave]
@@ -1384,7 +1670,13 @@ if t_metas.open:
 if t_lineas.open:
     with t_lineas:
         comp = comparar(base_lineas, CORTE, cfg, INICIOS, LO, HI)
-        conclusion("info", nv.lectura_comparativo(comp))
+        if proceso != PLANTA:
+            cuadrantes_linea()
+            seccion(f"{proceso} frente a las demás líneas", "Todas las líneas con la misma configuración, sin filtros de tipo de falla ni de equipo")
+            conclusion("info", nv.posicion_linea(comp, proceso, horizonte) + "\n\n" + nv.lectura_comparativo(comp))
+        else:
+            st.caption("Elija una línea en la parte superior para ver las paradas, las horas y el cuadrante de cada una de sus causas.")
+            conclusion("info", nv.lectura_comparativo(comp))
         n_col = 2 if MOVIL else 3
         n_fil = int(np.ceil(len(comp) / n_col))
         fig = make_subplots(rows=n_fil, cols=n_col, subplot_titles=[" "] * len(comp), shared_yaxes=True,
@@ -1410,7 +1702,7 @@ if t_lineas.open:
                                 textfont=dict(color=NAVY, size=12), row=r_, col=c_)
         fig.update_annotations(font=dict(size=12 if MOVIL else 14, color=NAVY), yshift=4)
         fig = estilo(fig, 235 * n_fil + 60, "Fallas acumuladas en 12 meses, línea por línea",
-                     "Cada punto suma los 12 meses anteriores; todas las líneas usan la misma escala")
+                     "Cada punto suma 12 meses calendario completos, sin contar el mes en curso; todas las líneas usan la misma escala")
         fig.update_layout(margin_t=fig.layout.margin.t + 26)
         fig.update_yaxes(rangemode="tozero"); fig.update_xaxes(
             showgrid=False, tickformat="%Y", tickvals=pd.date_range(base_lineas["inicio"].min(), CORTE, freq="2YS" if MOVIL else "YS"),
@@ -1421,7 +1713,7 @@ if t_lineas.open:
         if tarde:
             st.caption(f"{', '.join(tarde)}: los avisos comienzan en {nv.mes(INICIOS[tarde[0]])}, por eso su curva empieza después.")
 
-        c1, c2 = st.columns(2)
+        c1, c2 = st.columns(2) if proceso == PLANTA else (st.container(), None)
         co = comp.sort_values("Fallas media")
         fig = go.Figure()
         fig.add_bar(y=co["Proceso"], x=co["Fallas alto"] - co["Fallas bajo"], base=co["Fallas bajo"], orientation="h", width=.30, marker_cornerradius=8,
@@ -1435,38 +1727,51 @@ if t_lineas.open:
                             marker=dict(symbol="line-ns", size=15, line=dict(color=NAVY, width=2.5)),
                             hovertemplate="%{y}: %{x:.0f} fallas en los últimos 12 meses<extra></extra>")
         fig.update_xaxes(rangemode="tozero")
-        fig = estilo(fig, 470, f"Fallas esperadas en {horizonte} meses", "El punto es el promedio y la barra, el rango en que queda la mayoría de los escenarios", medio=True)
+        fig = estilo(fig, 470, f"Fallas esperadas en {horizonte} meses", "El punto es el promedio y la barra, el rango en que queda la mayoría de los escenarios", medio=proceso == PLANTA)
         fig.update_yaxes(showgrid=False, ticklabelstandoff=10)
         grafico(fig, c1)
 
-        procs = comp["Proceso"].tolist()
-        st.session_state["_matriz_proc"] = procs
-        rep_h = comp["Reparación media (h)"]
-        fig = go.Figure(go.Scatter(
-            x=comp["Fallas media"], y=comp["Horas media"], mode="markers+text", text=procs, textposition="middle right",
-            textfont=dict(color=NAVY, size=12.5),
-            marker=dict(size=rep_h, sizemode="area", sizeref=2 * rep_h.max() / 40 ** 2, sizemin=9,
-                        color=[AZUL if pr == proceso else "#8fb8e6" for pr in procs], line=dict(color=FONDO, width=2)),
-            customdata=np.stack([comp["Disponibilidad"], comp["Falla cada (días)"], rep_h], axis=-1),
-            hovertemplate="<b>%{text}</b><br>Fallas esperadas: %{x:,.0f}<br>Horas de parada: %{y:,.0f}"
-                          "<br>Disponibilidad por fallas: %{customdata[0]:.1%}<br>Una falla cada %{customdata[1]:.1f} días"
-                          "<br>Horas por falla: %{customdata[2]:.1f}<extra></extra>"))
-        mx, my = comp["Fallas media"].mean(), comp["Horas media"].mean()
-        rx = max(comp["Fallas media"].max() - comp["Fallas media"].min(), 1)
-        ry = max(comp["Horas media"].max() - comp["Horas media"].min(), 1)
-        ex = [comp["Fallas media"].min() - .15 * rx, comp["Fallas media"].max() + .26 * rx]
-        ey = [comp["Horas media"].min() - .2 * ry, comp["Horas media"].max() + .25 * ry]
-        fig.add_shape(type="rect", x0=mx, x1=ex[1], y0=my, y1=ey[1], fillcolor=rgba(AZUL, .07), line_width=0, layer="below")
-        fig.add_vline(x=mx, line=dict(color="#8fa0b1", dash="6px,4px", width=1.2)); fig.add_hline(y=my, line=dict(color="#8fa0b1", dash="6px,4px", width=1.2))
-        for x_, y_, ax_, ay_, t_ in [(ex[1], ey[1], "right", "top", "Más fallas y más horas"), (ex[0], ey[1], "left", "top", "Menos fallas, más horas"),
-                                     (ex[0], ey[0], "left", "bottom", "Menos fallas y menos horas"), (ex[1], ey[0], "right", "bottom", "Más fallas, menos horas")]:
-            fig.add_annotation(x=x_, y=y_, xanchor=ax_, yanchor=ay_, text=t_, showarrow=False, font=dict(color="#6a7d91", size=9.5 if MOVIL else 11.5))
-        fig.update_layout(showlegend=False, xaxis_title="Fallas esperadas", yaxis_title="Horas de parada esperadas", xaxis_range=ex, yaxis_range=ey)
-        fig = estilo(fig, 470, "Frecuencia y horas de parada", "Burbuja más grande, paradas más largas. Clic en una para abrir esa línea", medio=True)
-        fig.update_xaxes(showgrid=False); fig.update_yaxes(showgrid=False)
-        grafico(fig, c2, key="matriz", on_select=_desde_matriz, selection_mode="points")
+        if c2 is not None:      # con una línea elegida, los cuadrantes de arriba muestran sus causas
+            procs = comp["Proceso"].tolist()
+            st.session_state["_matriz_proc"] = procs
+            rep_h = comp["Reparación media (h)"]
+            fig = go.Figure(go.Scatter(
+                x=comp["Fallas media"], y=comp["Horas media"], mode="markers", text=procs,
+                marker=dict(size=rep_h, sizemode="area", sizeref=2 * rep_h.max() / 40 ** 2, sizemin=9,
+                            color=[AZUL if pr == proceso else "#8fb8e6" for pr in procs], line=dict(color=FONDO, width=2)),
+                customdata=np.stack([comp["Disponibilidad"], comp["Falla cada (días)"], rep_h], axis=-1),
+                hovertemplate="<b>%{text}</b><br>Fallas esperadas: %{x:,.0f}<br>Horas de parada: %{y:,.0f}"
+                              "<br>Disponibilidad por fallas: %{customdata[0]:.1%}<br>Una falla cada %{customdata[1]:.1f} días"
+                              "<br>Horas por falla: %{customdata[2]:.1f}<extra></extra>"))
+            mx, my = comp["Fallas media"].mean(), comp["Horas media"].mean()
+            rx = max(comp["Fallas media"].max() - comp["Fallas media"].min(), 1)
+            ry = max(comp["Horas media"].max() - comp["Horas media"].min(), 1)
+            ex = [comp["Fallas media"].min() - .22 * rx, comp["Fallas media"].max() + .26 * rx]
+            ey = [comp["Horas media"].min() - .2 * ry, comp["Horas media"].max() + .25 * ry]
+            fig.add_shape(type="rect", x0=mx, x1=ex[1], y0=my, y1=ey[1], fillcolor=rgba(AZUL, .07), line_width=0, layer="below")
+            fig.add_vline(x=mx, line=dict(color="#8fa0b1", dash="6px,4px", width=1.2)); fig.add_hline(y=my, line=dict(color="#8fa0b1", dash="6px,4px", width=1.2))
+            ancho_g, alto_g, letra_g = (275, 290, 9.5) if MOVIL else (430, 325, 11.5)
+            a_px = lambda r_: ((r_["Fallas media"] - ex[0]) / (ex[1] - ex[0]) * ancho_g, (r_["Horas media"] - ey[0]) / (ey[1] - ey[0]) * alto_g,  # noqa: E731
+                               max(20 * np.sqrt(r_["Reparación media (h)"] / rep_h.max()), 5) + 3)
+            cifras = [f"{num(r_['Fallas media'])} fallas · {num(r_['Horas media'])} h" for _, r_ in comp.iterrows()]
+            lados = _lados([a_px(r_) for _, r_ in comp.iterrows()], [len(c) * letra_g * .48 + 3 for c in cifras], letra_g * 2.7,
+                           ancho_g, alto_g, (mx - ex[0]) / (ex[1] - ex[0]) * ancho_g, (my - ey[0]) / (ey[1] - ey[0]) * alto_g)
+            for (_, r_), cifra, lado in zip(comp.iterrows(), cifras, lados):
+                radio_ = a_px(r_)[2]
+                ax_ = {"derecha": "left", "izquierda": "right"}.get(lado, "center")
+                fig.add_annotation(x=r_["Fallas media"], y=r_["Horas media"], showarrow=False, xanchor=ax_, align=ax_,
+                                   yanchor={"arriba": "bottom", "abajo": "top"}.get(lado, "middle"),
+                                   xshift={"derecha": radio_, "izquierda": -radio_}.get(lado, 0), yshift={"arriba": radio_, "abajo": -radio_}.get(lado, 0),
+                                   text=f"<b>{r_['Proceso']}</b><br><span style='color:#556b82'>{cifra}</span>", font=dict(color=NAVY, size=letra_g))
+            for x_, y_, ax_, ay_, t_ in [(ex[1], ey[1], "right", "top", "Más fallas y más horas"), (ex[0], ey[1], "left", "top", "Menos fallas, más horas"),
+                                         (ex[0], ey[0], "left", "bottom", "Menos fallas y menos horas"), (ex[1], ey[0], "right", "bottom", "Más fallas, menos horas")]:
+                fig.add_annotation(x=x_, y=y_, xanchor=ax_, yanchor=ay_, text=t_, showarrow=False, font=dict(color="#6a7d91", size=9.5 if MOVIL else 11.5))
+            fig.update_layout(showlegend=False, xaxis_title="Fallas esperadas", yaxis_title="Horas de parada esperadas", xaxis_range=ex, yaxis_range=ey)
+            fig = estilo(fig, 470, "Frecuencia y horas de parada por línea", "Burbuja más grande, paradas más largas. Clic en una para abrir esa línea", medio=True)
+            fig.update_xaxes(showgrid=False); fig.update_yaxes(showgrid=False)
+            grafico(fig, c2, key="matriz", on_select=_desde_matriz, selection_mode="points")
         st.dataframe(comp.drop(columns=["Fallas bajo", "Fallas alto", "Horas bajo", "Horas alto"]).assign(
-            Disponibilidad=comp["Disponibilidad"] * 100).round(1), hide_index=True, width="stretch", column_config={
+            Disponibilidad=comp["Disponibilidad"] * 100).round(2), hide_index=True, width="stretch", column_config={
             "Fallas media": st.column_config.NumberColumn("Fallas esperadas", format="%.0f"),
             "Horas media": st.column_config.NumberColumn("Horas esperadas", format="%.0f"),
             "Últimos 12 m": st.column_config.NumberColumn("Fallas últimos 12 m"),
@@ -1476,7 +1781,12 @@ if t_lineas.open:
             "Reparación media (h)": st.column_config.NumberColumn("Horas por falla", format="localized"),
             "Disponibilidad": st.column_config.NumberColumn("Disponibilidad por fallas (%)", format="localized"),
         })
-        st.caption("Todas las líneas con la misma configuración, sin filtros de tipo de falla ni de equipo.")
+        if proceso == PLANTA:
+            st.caption("Todas las líneas con la misma configuración, sin filtros de tipo de falla ni de equipo.")
+        elif st.session_state.pop("_abrir_ficha", False) and st.session_state.get("ficha_eq"):
+            ficha_equipo(st.session_state["ficha_eq"])
+        elif abrir := st.session_state.pop("_abrir_causa", None):
+            ficha_causa(*abrir)
 
 # 6. Validación
 if t_val.open:

@@ -547,6 +547,36 @@ def riesgo_equipos(df: pd.DataFrame, fecha_ref: pd.Timestamp, ventana_dias: int,
     return out.sort_values(["Horas esperadas", "Prob. falla"], ascending=False).reset_index(drop=True)
 
 
+CUADRANTES = ("Más paradas y más horas", "Menos paradas, más horas", "Más paradas, menos horas", "Menos paradas y menos horas")
+
+
+def cuadrantes(df: pd.DataFrame, corte: pd.Timestamp, por: str, dias: float | None = 365,
+               referencia: pd.DataFrame | None = None) -> tuple[pd.DataFrame, float, float]:
+    """Paradas y horas reales de cada causa, tipo de falla o equipo (`por`) y su cuadrante frente al promedio del grupo.
+
+    Los promedios salen de `referencia` (la línea completa) para que filtrar unos pocos no cambie su cuadrante.
+    Solo cuentan los que tienen al menos una parada en el período. `dias=None` usa todo el historial.
+    Devuelve (tabla, promedio de paradas, promedio de horas).
+    """
+    def agrupa(u: pd.DataFrame) -> pd.DataFrame:
+        if dias is not None:
+            u = u[(corte - u["inicio"]) <= pd.Timedelta(days=dias)]
+        u = u.assign(h=u["duracion_h"].clip(lower=0).fillna(0))
+        g = u.groupby(por)
+        return pd.DataFrame({"Paradas": g.size(), "Horas": g["h"].sum(), "Última parada": g["inicio"].max(),
+                             "Tipo": g["causa"].agg(lambda x: x.mode().iat[0]),
+                             "Equipos": g["equipo"].nunique()}).reset_index(names="Nombre")
+
+    t, ref = agrupa(df), agrupa(df if referencia is None else referencia)
+    if t.empty or ref.empty:
+        return t.assign(Cuadrante=[]), np.nan, np.nan
+    mp, mh = float(ref["Paradas"].mean()), float(ref["Horas"].mean())
+    mas_p, mas_h = t["Paradas"] > mp, t["Horas"] > mh
+    t["Horas por parada"] = t["Horas"] / t["Paradas"]
+    t["Cuadrante"] = np.select([mas_p & mas_h, ~mas_p & mas_h, mas_p & ~mas_h], CUADRANTES[:3], CUADRANTES[3])
+    return t.sort_values(["Horas", "Paradas"], ascending=False, ignore_index=True), mp, mh
+
+
 def cambios_equipos(df: pd.DataFrame, corte: pd.Timestamp, meses: int = 12, minimo: int = 5,
                     inicio_obs: pd.Timestamp | None = None) -> pd.DataFrame:
     """Equipos cuya cantidad de fallas cambió entre los últimos `meses` y los `meses` anteriores.
