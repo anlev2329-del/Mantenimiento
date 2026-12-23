@@ -1340,7 +1340,7 @@ alcance = abs(hash((proceso, tuple(causas), tuple(equipos), horizonte, str(desde
 
 # Los valores escritos en una pestaña se conservan aunque esa pestaña no esté abierta.
 PERSISTENTES = ("meta_mes_", "presupuesto_", "meta_total_", "plan_", "umbral_", "mes_exp_", "secciones_pdf",
-                "autor_pdf", "notas_pdf", "formato_inf", "per_causas", "pri_dias", "per_avisos", "buscar_aviso", "per_cuad", "por_cuad", "ver_cuad", "ver_clase", "medir", "ver_val", "ver_pron")
+                "autor_pdf", "notas_pdf", "formato_inf", "per_causas", "pri_dias", "crit_", "per_avisos", "buscar_aviso", "per_cuad", "por_cuad", "ver_cuad", "ver_clase", "medir", "ver_val", "ver_pron")
 for clave in list(st.session_state):
     if str(clave).startswith(PERSISTENTES):
         st.session_state[clave] = st.session_state[clave]
@@ -1391,8 +1391,8 @@ def contexto_informe(autor: str = "", notas: str = "") -> dict:
 ARCHIVO = f"{proceso.replace(' ', '_')}_{CORTE:%Y%m%d}"
 MIME_PPT = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 
-t_pron, t_prior, t_equipos, t_causas, t_avisos, t_metas, t_lineas, t_val, t_inf = st.tabs(
-    ["Pronóstico", "Prioridades", "Equipos", "Causas", "Avisos", "Metas y plan", "Líneas", "Validación", "Informe y método"],
+t_pron, t_prior, t_crit, t_equipos, t_causas, t_avisos, t_metas, t_lineas, t_val, t_inf = st.tabs(
+    ["Pronóstico", "Prioridades", "Criticidad", "Equipos", "Causas", "Avisos", "Metas y plan", "Líneas", "Validación", "Informe y método"],
     key="pestana", on_change="rerun")
 
 # 1. Pronóstico
@@ -1635,7 +1635,127 @@ if t_prior.open:
                     "- **Límite**: el modelo aprende del historial de avisos, así que dice dónde es más probable una falla, no el día exacto. Para anticipar una falla concreta hacen falta mediciones de condición, "
                     "como vibración, temperatura o corriente.")
 
-# 3. Equipos
+# 3. Criticidad: la matriz ABC con sus seis criterios
+CRITERIOS = {"S": "Seguridad", "Q": "Calidad", "W": "Funcionamiento", "D": "Producción", "F": "Frecuencia", "M": "Mantenibilidad"}
+NIVELES = ("Bajo", "Medio", "Alto")
+FONDO_NIVEL = {"Alto": "#eec9c5", "Medio": "#f3dfbd", "Bajo": "#dbe7f4"}
+RANGOS_F = ("sin fallas", "1 o 2 fallas", "3 o más fallas")
+
+
+def matriz_criticidad(t: pd.DataFrame, eje: str, celda: tuple | None) -> go.Figure:
+    """Cuadrícula de equipos: frecuencia de fallas (horizontal) contra el criterio elegido (vertical). Cada casilla se puede tocar."""
+    fig = go.Figure()
+    xs, ys, textos, datos_c, tam = [], [], [], [], 9.5 if MOVIL else 12.5
+    for i, f_ in enumerate(NIVELES):
+        for j, v_ in enumerate(NIVELES):
+            g = t[(t["F"] == f_) & (t[eje] == v_)]
+            color = FONDO_NIVEL["Alto" if i + j >= 3 else "Medio" if i + j == 2 else "Bajo"]
+            fig.add_shape(type="rect", x0=i - .485, x1=i + .485, y0=j - .475, y1=j + .475, layer="below", fillcolor=color if len(g) else rgba(GRIS, .07),
+                          line=dict(color=NAVY if celda == (f_, v_) else color if len(g) else rgba(GRIS, .07), width=2.5 if celda == (f_, v_) else 1))
+            n_a = int((g["Clase"] == "A").sum())
+            xs.append(i); ys.append(j); datos_c.append([f_, v_])
+            textos.append(f"<b style='font-size:{15 if MOVIL else 22}px'>{num(len(g))}</b><br>equipo{'s' if len(g) != 1 else ''}<br>{num(n_a)} de clase A<br>{num(g['Horas ABC'].sum(), 0 if MOVIL else 1)} h de parada" if len(g) else "Sin equipos")
+    fig.add_scatter(x=xs, y=ys, mode="markers+text", text=textos, textposition="middle center", textfont=dict(color=NAVY, size=tam), customdata=datos_c,
+                    marker=dict(size=70 if MOVIL else 104, symbol="square", color="rgba(0,0,0,0)"), hovertemplate="Tocar para ver estos equipos<extra></extra>", showlegend=False, cliponaxis=False)
+    fig.update_traces(selected=dict(marker=dict(opacity=1)), unselected=dict(marker=dict(opacity=1), textfont=dict(color=NAVY)))
+    fig.update_layout(hovermode="closest", dragmode=False,
+                      xaxis=dict(range=[-.5, 2.5], tickvals=[0, 1, 2], ticktext=[f"{a.replace('o', 'a') if a != 'Medio' else 'Media'}<br>{b}" for a, b in zip(("Bajo", "Medio", "Alto"), RANGOS_F)], title="Frecuencia en 12 meses"),
+                      yaxis=dict(range=[-.5, 2.5], tickvals=[0, 1, 2], ticktext=list(NIVELES), title=CRITERIOS[eje]))
+    fig = estilo(fig, 480 if MOVIL else 500, f"Matriz de criticidad: frecuencia y {CRITERIOS[eje].lower()}",
+                 "Equipos de cada casilla, cuántos son clase A y sus horas de parada en 12 meses. El color indica la posición en la matriz, no la clase")
+    fig.update_xaxes(showgrid=False, showline=False); fig.update_yaxes(showgrid=False, showline=False)
+    return fig
+
+
+def _desde_criticidad() -> None:
+    for pt in _puntos("matriz_crit"):
+        c = pt.get("customdata")
+        if isinstance(c, dict):
+            c = [c.get("0"), c.get("1")]
+        if c:
+            nueva = tuple(c[:2])
+            st.session_state["crit_celda"] = None if st.session_state.get("crit_celda") == nueva else nueva
+            return
+
+
+def _desde_tabla_crit() -> None:
+    try:
+        filas = list(st.session_state["tabla_crit"]["selection"]["rows"])
+    except (KeyError, TypeError):
+        return
+    lista = st.session_state.get("_crit_tabla", [])
+    if filas and filas[0] < len(lista):
+        _abrir_equipo(lista[filas[0]])
+
+
+if t_crit.open:
+    with t_crit:
+        doce = unidad[(CORTE - unidad["inicio"]) <= pd.Timedelta(days=365)]
+        doce = doce.assign(h=doce["duracion_h"].clip(lower=0)).groupby(["Proceso", "equipo"])["h"].agg(["size", "sum"])
+        ta = rq[["Proceso", "Equipo", "Clase", "Origen", "Horas esperadas"]].merge(
+            doce.rename(columns={"size": "Fallas", "sum": "Horas"}).reset_index(names=["Proceso", "Equipo"]), on=["Proceso", "Equipo"], how="left").fillna({"Fallas": 0, "Horas": 0})
+        conclusion("info", nv.lectura_abc(ta, "la planta" if proceso == PLANTA else proceso if not (causas or equipos) else f"la selección de {proceso}"))
+        tarjetas = ""
+        for c_, color in COLOR_ABC.items():
+            g = ta[ta["Clase"] == c_]
+            tarjetas += (f"<div><div class='q'><i style='background:{color}'></i>Clase {c_}</div>"
+                         f"<div class='v'>{num(len(g))} equipo{'s' if len(g) != 1 else ''}</div>"
+                         f"<div class='d'>{num(g['Fallas'].sum())} fallas · {num(g['Horas'].sum(), 1)} h en 12 meses</div>"
+                         f"<div class='d'>{num(g['Horas esperadas'].sum(), 1)} h esperadas en {ventana} días</div></div>")
+        st.markdown(f"<div class='cuad tres'>{tarjetas}</div>", unsafe_allow_html=True)
+        tm = rq.drop(columns=["Clase", "Regla", "Origen", *CRITERIOS]).merge(clases_abc(datos, CORTE, costos_abc).drop(columns=["codigo", "Ubicacion_tecnica"], errors="ignore"), on=["Proceso", "Equipo"])
+        eje_c = st.segmented_control("Comparar la frecuencia con", ["D", "M", "Q", "S", "W"], key=inicial("crit_eje", "D"), format_func=CRITERIOS.get,
+                                     on_change=lambda: st.session_state.update(crit_celda=None)) or "D"
+        celda = st.session_state.get("crit_celda")
+        grafico(matriz_criticidad(tm, eje_c, celda), key="matriz_crit", on_select=_desde_criticidad, selection_mode="points")
+
+        seccion("Los seis criterios de cada equipo", ("Toque dos veces una" if MOVIL else "Haga clic en una") + " casilla de la matriz para ver solo sus equipos. Marque una fila para abrir la ficha")
+        k1, k2 = st.columns([1.2, 1])
+        busca_c = k1.text_input("Buscar equipo", placeholder="Buscar equipo", key=inicial("crit_buscar", ""), label_visibility="collapsed")
+        clase_c = k2.pills("Clase", list(COLOR_ABC), key=inicial("crit_clase", None), format_func=lambda c: f"Clase {c}", label_visibility="collapsed")
+        vc_ = tm
+        if celda:
+            vc_ = vc_[(vc_["F"] == celda[0]) & (vc_[eje_c] == celda[1])]
+        if clase_c:
+            vc_ = vc_[vc_["Clase"] == clase_c]
+        if busca_c:
+            vc_ = vc_[vc_["Equipo"].map(mf._sin_tildes).str.contains(mf._sin_tildes(busca_c), case=False, regex=False)]
+        vc_ = vc_.sort_values(["Clase", "Horas ABC", "Fallas ABC"], ascending=[True, False, False])
+        q1, q2 = st.columns([2.4, 1], vertical_alignment="center")
+        q1.markdown(f"**{num(len(vc_))} equipo{'s' if len(vc_) != 1 else ''}**" + (f" con frecuencia {({'Bajo': 'baja', 'Medio': 'media', 'Alto': 'alta'})[celda[0]]} y {CRITERIOS[eje_c].lower()} en nivel {celda[1].lower()}" if celda else ""))
+        if celda:
+            q2.button("Ver todos los equipos", key="btn_crit_todos", width="stretch", on_click=lambda: st.session_state.update(crit_celda=None))
+        st.session_state["_crit_tabla"] = vc_["Equipo"].tolist()
+        ver_c = pd.DataFrame({"Clase": vc_["Clase"], "Equipo": vc_["Equipo"].map(nv.legible), "Línea": vc_["Proceso"], **{n: vc_[c] for c, n in CRITERIOS.items()},
+                              "Prob. de fallar": 100 * vc_["Prob. falla"], "Fallas en 12 meses": vc_["Fallas ABC"].astype(int), "Horas en 12 meses": vc_["Horas ABC"],
+                              "Regla": [f"{r}: {mf.REGLAS_ABC.get(r, '')}" for r in vc_["Regla"]],
+                              "S, Q y W tomados de": vc_["Origen"].map({"Matriz": "Matriz ABC", "Ubicación": "Su ubicación técnica", "Línea": "Su línea"})}).reset_index(drop=True)
+        ver_c = ver_c if proceso == PLANTA else ver_c.drop(columns="Línea")
+        if len(ver_c):
+            pintada = ver_c.style.map(lambda v: f"background-color: {FONDO_NIVEL.get(v, '')}; color: {NAVY}", subset=list(CRITERIOS.values())).format({"Horas en 12 meses": lambda v: num(v, 1)})
+            st.dataframe(pintada, hide_index=True, width="stretch", height=min(36 * (len(ver_c) + 1) + 2, 520), key="tabla_crit", on_select=_desde_tabla_crit, selection_mode="single-row",
+                         column_config={"Clase": st.column_config.TextColumn(width=60), "Equipo": st.column_config.TextColumn(width=130 if MOVIL else 300), **{n: st.column_config.TextColumn(width=118 if n in ("Funcionamiento", "Mantenibilidad") else 88) for n in CRITERIOS.values()},
+                                        "Prob. de fallar": st.column_config.ProgressColumn(f"Prob. de fallar en {ventana} d", format="%.0f %%", min_value=0, max_value=100)})
+        else:
+            st.info("Ningún equipo cumple esta selección.")
+        with st.expander("Cómo se asigna la clase", icon=":material/help:"):
+            st.markdown(
+                "- **De la matriz**: seguridad (S), calidad (Q) y funcionamiento (W), tal como están evaluados en ella.\n"
+                "- **Equipos que no están en la matriz**: S, Q y W son los niveles más frecuentes entre los equipos evaluados de su ubicación técnica; "
+                "si esa ubicación no tiene ninguno, los de su línea. La ficha del equipo indica cuál se usó.\n"
+                "- **De los avisos de SAP, últimos 12 meses**: impacto en producción (D: alto desde 6,8 h de parada, medio desde 2,8 h) "
+                "y frecuencia (F: alta desde 3 fallas, media con 1 o 2).\n"
+                "- **Mantenibilidad** (M): alta desde 3,7 h por falla o 3,3 millones de COP por aviso; media desde 1,9 h o 1,3 millones. "
+                "El costo es el promedio por aviso del archivo de costos cargado o, si no se carga, el de la matriz; sin costo registrado, cuentan solo las horas.\n"
+                "- **Clase A**: S alta; o Q alta; o W alto o medio con D, F y M altos a la vez.\n"
+                "- **Clase B**: W alto o medio sin los tres altos; o W bajo con los tres altos. **Clase C**: los demás.\n"
+                "- Los umbrales son los de la hoja 08_Umbrales_2026, que la matriz marca como propuestos.\n"
+                "- La clase no modifica el pronóstico ni las probabilidades.")
+
+        if st.session_state.pop("_abrir_ficha", False) and st.session_state.get("ficha_eq"):
+            ficha_equipo(st.session_state["ficha_eq"])
+
+# 4. Equipos
 if t_equipos.open:
     with t_equipos:
         conclusion("info", nv.lectura_equipos(rq, ventana, n80, u12["fallas"] / u12["dias"]))
@@ -1700,34 +1820,6 @@ if t_equipos.open:
             g2.info("No hay avisos suficientes para comparar un año con otro.")
         conclusion("info", nv.lectura_cambios(ce))
 
-        seccion("Criticidad ABC de los equipos", "Reglas de la Matriz ABC 2026 aplicadas a los avisos de los últimos 12 meses")
-        doce = unidad[(CORTE - unidad["inicio"]) <= pd.Timedelta(days=365)]
-        doce = doce.assign(h=doce["duracion_h"].clip(lower=0)).groupby(["Proceso", "equipo"])["h"].agg(["size", "sum"])
-        ta = rq[["Proceso", "Equipo", "Clase", "Origen", "Horas esperadas"]].merge(
-            doce.rename(columns={"size": "Fallas", "sum": "Horas"}).reset_index(names=["Proceso", "Equipo"]), on=["Proceso", "Equipo"], how="left").fillna({"Fallas": 0, "Horas": 0})
-        conclusion("info", nv.lectura_abc(ta, "la planta" if proceso == PLANTA else proceso if not (causas or equipos) else f"la selección de {proceso}"))
-        tarjetas = ""
-        for c_, color in COLOR_ABC.items():
-            g = ta[ta["Clase"] == c_]
-            tarjetas += (f"<div><div class='q'><i style='background:{color}'></i>Clase {c_}</div>"
-                         f"<div class='v'>{num(len(g))} equipo{'s' if len(g) != 1 else ''}</div>"
-                         f"<div class='d'>{num(g['Fallas'].sum())} fallas · {num(g['Horas'].sum(), 1)} h en 12 meses</div>"
-                         f"<div class='d'>{num(g['Horas esperadas'].sum(), 1)} h esperadas en {ventana} días</div></div>")
-        st.markdown(f"<div class='cuad tres'>{tarjetas}</div>", unsafe_allow_html=True)
-        with st.expander("Cómo se asigna la clase", icon=":material/help:"):
-            st.markdown(
-                "- **De la matriz**: seguridad (S), calidad (Q) y funcionamiento (W), tal como están evaluados en ella.\n"
-                "- **Equipos que no están en la matriz**: S, Q y W son los niveles más frecuentes entre los equipos evaluados de su ubicación técnica; "
-                "si esa ubicación no tiene ninguno, los de su línea. La ficha del equipo indica cuál se usó.\n"
-                "- **De los avisos de SAP, últimos 12 meses**: impacto en producción (D: alto desde 6,8 h de parada, medio desde 2,8 h) "
-                "y frecuencia (F: alta desde 3 fallas, media con 1 o 2).\n"
-                "- **Mantenibilidad** (M): alta desde 3,7 h por falla o 3,3 millones de COP por aviso; media desde 1,9 h o 1,3 millones. "
-                "El costo es el promedio por aviso del archivo de costos cargado o, si no se carga, el de la matriz; sin costo registrado, cuentan solo las horas.\n"
-                "- **Clase A**: S alta; o Q alta; o W alto o medio con D, F y M altos a la vez.\n"
-                "- **Clase B**: W alto o medio sin los tres altos; o W bajo con los tres altos. **Clase C**: los demás.\n"
-                "- Los umbrales son los de la hoja 08_Umbrales_2026, que la matriz marca como propuestos.\n"
-                "- La clase no modifica el pronóstico ni las probabilidades.")
-
         if costos_abc:
             tc = rq[["Equipo", "Clase"]].assign(codigo=rq["Equipo"].map(_codigo)).merge(costos_abc[3], on="codigo")
             seccion("Costos por equipo", "Avisos del archivo de costos cargado. Incluye trabajos que no son fallas, por eso no se leen como costo de las paradas")
@@ -1781,7 +1873,7 @@ if t_equipos.open:
         if st.session_state.pop("_abrir_ficha", False) and st.session_state.get("ficha_eq"):
             ficha_equipo(st.session_state["ficha_eq"])
 
-# 4. Causas
+# 5. Causas
 if t_causas.open:
     with t_causas:
         conclusion("info", nv.lectura_causas(unidad))
@@ -1854,7 +1946,7 @@ if t_causas.open:
         fig.update_layout(margin_r=48, margin_t=fig.layout.margin.t + 12)
         grafico(fig, c2)
 
-# 5. Avisos: lo que quedó escrito en SAP
+# 6. Avisos: lo que quedó escrito en SAP
 if t_avisos.open:
     with t_avisos:
         a1, _ = st.columns([1, 2])
@@ -1923,7 +2015,7 @@ if t_avisos.open:
             st.dataframe(ver, hide_index=True, width="stretch", height=min(36 * (n_l + 1) + 2, 420), column_config={
                 "Fecha": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm"), "Horas": st.column_config.NumberColumn(format="%.1f")})
 
-# 6. Metas y plan
+# 7. Metas y plan
 if t_metas.open:
     with t_metas:
         seccion("Metas", "Escriba sus metas para ver qué tan probable es cumplirlas")
@@ -2049,7 +2141,7 @@ if t_metas.open:
         fig.update_layout(margin_r=64)
         grafico(fig)
 
-# 7. Líneas
+# 8. Líneas
 if t_lineas.open:
     with t_lineas:
         comp = comparar(base_lineas, CORTE, cfg, INICIOS, LO, HI)
@@ -2171,7 +2263,7 @@ if t_lineas.open:
         elif abrir := st.session_state.pop("_abrir_causa", None):
             ficha_causa(*abrir)
 
-# 8. Validación
+# 9. Validación
 if t_val.open:
     with t_val:
         st.markdown("El pronóstico se repite como si se hubiera hecho en fechas pasadas, viendo solo los datos que existían entonces, "
@@ -2279,7 +2371,7 @@ if t_val.open:
                     grafico(estilo(fig, 380, "Papel Weibull: cuanto más cerca de la recta, mejor describe el modelo los datos"))
 
 
-# 9. Informe y método
+# 10. Informe y método
 if t_inf.open:
     with t_inf:
         seccion("Presentación e informe", "Usan la línea, los filtros y los ajustes seleccionados")
