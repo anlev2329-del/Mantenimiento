@@ -319,6 +319,30 @@ def lectura_tipo(df: pd.DataFrame, causa: str, corte: pd.Timestamp, periodo: str
             f"más anotada en SAP, **{tipo(raiz.index[0]).lower()}** ({num(raiz.iloc[0])}, {pct(raiz.iloc[0] / n)}).")
 
 
+def lectura_avisos(df: pd.DataFrame, periodo: str) -> str:
+    """Cuánto pesan las paradas largas, dónde se concentran las horas y cuál fue la mayor."""
+    n, h = len(df), df["duracion_h"].clip(lower=0).sum()
+    if h <= 0:
+        return f"En {periodo} hay {num(n)} avisos, sin horas de parada registradas."
+    largas = df[df["duracion_h"] >= 8]
+    zona = df.groupby("zona")["duracion_h"].sum().sort_values(ascending=False)
+    mayor = df.loc[df["duracion_h"].idxmax()]
+    texto = f"En {periodo} hay **{num(n)} avisos** y **{num(h)} horas de parada**. "
+    texto += (f"Las paradas de 8 horas o más son {num(len(largas))} ({pct(len(largas) / n)} de los avisos) y suman el **{pct(largas['duracion_h'].sum() / h)}** de las horas. "
+              if len(largas) else "Ninguna parada llegó a 8 horas. ")
+    texto += f"La zona con más horas es **{tipo(zona.index[0])}**: {num(zona.iloc[0], 1)} h ({pct(zona.iloc[0] / h)}).\n\n"
+    escrito = f", descrita en SAP como «{mayor['descripcion']}»" if mayor["descripcion"] else ""
+    return texto + f"La parada más larga fue de **{num(mayor['duracion_h'], 1)} h**, el {mayor['inicio']:%d/%m/%Y}, en **{equipo(mayor['equipo'])}**{escrito}."
+
+
+def lectura_costos(t: pd.DataFrame, nombre: str) -> str:
+    """`t`: equipos con costo, con Equipo, Avisos con costo y Costo total."""
+    total, m = t["Costo total"].sum(), t.nlargest(3, "Costo total")
+    return (f"En {nombre}, **{num(len(t))} equipos** con avisos de falla aparecen en el archivo de costos y suman **{num(total / 1e6, 1)} millones de COP** en "
+            f"{num(t['Avisos con costo'].sum())} avisos con costo. Los de mayor valor: "
+            + ", ".join(f"**{equipo(r['Equipo'])}** ({num(r['Costo total'] / 1e6, 1)} millones)" for _, r in m.iterrows()) + ".")
+
+
 def lectura_abc(t: pd.DataFrame, nombre: str) -> str:
     """Cómo se reparten equipos y horas entre las clases. `t`: un equipo por fila con Clase, Origen, Horas y Fallas."""
     a, horas = t[t["Clase"] == "A"], t["Horas"].sum()

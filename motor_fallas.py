@@ -116,6 +116,9 @@ def cargar_fallas(fuente) -> pd.DataFrame:
     )
     df["sintoma"] = _unificar(col("Sintoma_averia").fillna("SIN SÍNTOMA").str.upper())
     df["detalle_causa"] = _unificar(col("Descripcion_causa").fillna("SIN DETALLE").str.upper())
+    df["descripcion"] = col("Aviso_Descripcion").fillna("")
+    df["aviso"] = col("Codigo_Aviso").str.replace(r"\.0$", "", regex=True).fillna("")
+    df["zona"] = _unificar(col("Ubicacion_tecnica").fillna("Sin ubicación").str.upper())
     return df.sort_values("inicio").reset_index(drop=True)
 
 
@@ -598,6 +601,43 @@ def regla_abc(s: str, q: str, w: str, d: str, f: str, m: str) -> tuple[str, str]
     if w in ("Alto", "Medio"):
         return ("A", "R3") if tres else ("B", "R4")
     return ("B", "R5") if tres else ("C", "R6")
+
+
+UMBRALES_COSTO = (3319362.5, 1255422.0)        # COP por aviso: Alto desde, Medio desde (hoja 08_Umbrales_2026)
+COLUMNAS_COSTOS = ("Codigo_Equipo", "Codigo_Aviso", "Importe moneda sociedad")
+
+
+def cargar_costos(fuente) -> tuple[pd.DataFrame, pd.DataFrame, int, pd.DataFrame]:
+    """Lee los costos por aviso. Devuelve el nivel de costo medio por aviso de cada código, la ubicación técnica de cada equipo,
+    el número de avisos y el costo de cada equipo. Acepta un libro de varias hojas: usa la primera que tenga las columnas de costos."""
+    faltan = COLUMNAS_COSTOS
+    for df in pd.read_excel(fuente, sheet_name=None, dtype={"Codigo_Equipo": str, "Codigo_Aviso": str}).values():
+        df.columns = [str(c).strip() for c in df.columns]
+        f = [c for c in COLUMNAS_COSTOS if c not in df.columns]
+        if len(f) < len(faltan):
+            faltan = f
+        if not f:
+            break
+    else:
+        raise ValueError(f"faltan las columnas {', '.join(faltan)}")
+    limpio = lambda c: df[c].astype("string").str.strip().str.replace(r"\.0$", "", regex=True).replace("", pd.NA)
+    t = pd.DataFrame({"equipo": limpio("Codigo_Equipo"), "aviso": limpio("Codigo_Aviso"), "ubicacion": pd.NA,
+                      "valor": pd.to_numeric(df["Importe moneda sociedad"], errors="coerce")})
+    if "Codigo_Ubicacion_tecnica" in df:
+        t["ubicacion"] = limpio("Codigo_Ubicacion_tecnica")
+    t["aviso"] = t["aviso"].fillna(pd.Series([f"fila {i}" for i in t.index], index=t.index))     # sin número: aviso propio
+    t = t[t["valor"].notna() & (t["equipo"].notna() | t["ubicacion"].notna())]             # deja fuera filas de totales
+    if t.empty:
+        raise ValueError("ninguna fila tiene a la vez código de equipo e importe")
+    medio = pd.concat([t.dropna(subset=[c]).groupby([c, "aviso"])["valor"].sum().groupby(level=0).mean() for c in ("equipo", "ubicacion")])
+    alto, bajo = UMBRALES_COSTO
+    niveles = pd.DataFrame({"codigo": medio.index.astype(str), "nivel": np.select([medio >= alto, medio >= bajo], ["Alto", "Medio"], "Bajo")})
+    lugar = t.dropna(subset=["equipo", "ubicacion"]).drop_duplicates("equipo")
+    lugar = pd.DataFrame({"tipo": "equipo", "clave": lugar["equipo"].astype(str), "ubicacion": lugar["ubicacion"].astype(str)})
+    por_aviso = t.dropna(subset=["equipo"]).groupby(["equipo", "aviso"])["valor"].sum().groupby(level=0).agg(["size", "sum"]).reset_index()
+    por_aviso.columns = ["codigo", "Avisos con costo", "Costo total"]
+    por_aviso["codigo"] = por_aviso["codigo"].astype(str)
+    return niveles.drop_duplicates("codigo"), lugar, t["aviso"].nunique(), por_aviso
 
 
 def _nombre_ubicacion(texto: str) -> str:
