@@ -292,6 +292,26 @@ def lectura_equipos(rq: pd.DataFrame, ventana: int, n80: int, por_dia: float | N
     )
 
 
+def lectura_alertas(t: pd.DataFrame, dias: int, umbral: float, nombre: str, val: pd.DataFrame, corte: pd.Timestamp) -> str:
+    """Equipos en alerta, con su código y tipo de falla, y cuánto acertó la alerta en fechas pasadas."""
+    a = t[t["Alerta"]]
+    def ficha(f) -> str:
+        c = re.search(r"\[([^\]]+)\]\s*$", f["Equipo"])
+        return f"**{equipo(f['Equipo'])}**{f' ({c.group(1)})' if c else ''}, {pct(f['Prob. falla'])}"
+    if a.empty:
+        texto = (f"En {nombre}, ningún equipo llega al {pct(umbral)} de probabilidad de fallar en los próximos {dias} días. "
+                 f"El más cercano es {ficha(t.iloc[0])}.")
+    else:
+        s = "s" if len(a) != 1 else ""
+        texto = (f"En {nombre}, **{num(len(a))} equipo{s}** tiene{'n' if s else ''} {pct(umbral)} o más de probabilidad de fallar en los {dias} días siguientes al {corte:%d/%m/%Y}: "
+                 + "; ".join(ficha(f) for _, f in a.head(3).iterrows()) + (f"; y {num(len(a) - 3)} más" if len(a) > 3 else "") + ".")
+    n = int(val["avisados"].sum()) if len(val) else 0
+    if n:
+        texto += (f"\n\nAl repetir este cálculo en {num(len(val))} fechas de los últimos dos años, falló el **{pct(val['fallaron'].sum() / n)}** de los equipos en alerta. "
+                  f"De todos los equipos, falló el {pct(val['todos'].sum() / val['equipos'].sum())}.")
+    return texto
+
+
 def lectura_causas(df: pd.DataFrame, historial: pd.DataFrame, periodo: str) -> str:
     """Tipo de falla y síntoma principales de `df`, los avisos de `periodo`; la época del año sale de todo el historial."""
     total = len(df)

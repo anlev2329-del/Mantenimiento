@@ -147,10 +147,10 @@ st.markdown(
     .stTabs [role="tablist"] {gap: 0; background: #f3f6f9; border: 1px solid #c8d1dc; border-radius: 8px;
         padding: 0 6px; flex-wrap: wrap; box-shadow: 0 1px 2px rgba(29,45,62,.08);}
     .stTabs [role="tablist"] > :not([data-testid="stTab"]) {display: none;}
-    .stTabs [data-testid="stTab"] {height: 46px; padding: 0 clamp(9px, .92vw, 18px); background: transparent; border-radius: 0;
+    .stTabs [data-testid="stTab"] {height: 46px; padding: 0 clamp(6px, .62vw, 18px); background: transparent; border-radius: 0;
         border: none !important; border-bottom: 3px solid transparent !important;}
     .stTabs [data-testid="stTab"]:hover {background: #e6ebf1;}
-    .stTabs [data-testid="stTab"] p {font-size: .92rem; font-weight: 500; color: #556b82;}
+    .stTabs [data-testid="stTab"] p {font-size: clamp(.8rem, .92vw, .92rem); font-weight: 500; color: #556b82;}
     .stTabs [data-testid="stTab"][data-selected="true"] {border-bottom-color: #0a6ed1 !important;}
     .stTabs [data-testid="stTab"][data-selected="true"] p,
     .stTabs [data-testid="stTab"][data-selected="true"] span {color: #0a6ed1 !important; font-weight: 600;}
@@ -410,6 +410,20 @@ def _desde_pareto() -> None:
             return
 
 
+def _desde_alertas(origen: str) -> None:
+    lista = st.session_state.get("_alertas_lista", [])
+    if origen == "tabla":
+        try:
+            filas = list(st.session_state["tabla_alertas"]["selection"]["rows"])
+        except (KeyError, TypeError):
+            return
+    else:
+        n = st.session_state.get("_alertas_barras", 0)
+        filas = [n - 1 - pt.get("point_index", pt.get("point_number", 0)) for pt in _puntos("barras_alertas")]
+    if filas and 0 <= filas[0] < len(lista):
+        _abrir_equipo(lista[filas[0]])
+
+
 def _desde_matriz_pri() -> None:
     lista = st.session_state.get("_pri_puntos", [])
     for pt in _puntos("matriz_pri"):
@@ -563,6 +577,16 @@ def validar_mensual(df: pd.DataFrame, corte: pd.Timestamp, cfg: dict, inicio_obs
 def riesgo(df: pd.DataFrame, corte: pd.Timestamp, ventana: int, inicios: dict, tope: float | None,
            lista_completa: bool) -> pd.DataFrame:
     return mf.riesgo_equipos(df, corte, ventana, inicios, tope, lista_completa)
+
+
+@st.cache_data(show_spinner="Buscando equipos en alerta…", max_entries=24)
+def alertas(df: pd.DataFrame, corte: pd.Timestamp, dias: int, inicios: dict) -> pd.DataFrame:
+    return mf.alertas_equipos(df, corte, dias, inicios)
+
+
+@st.cache_data(show_spinner="Comprobando las alertas en fechas pasadas…", max_entries=12)
+def comprobar_alertas(df: pd.DataFrame, corte: pd.Timestamp, dias: int, inicios: dict) -> pd.DataFrame:
+    return mf.validar_alertas(df, corte, dias, inicios)
 
 
 @st.cache_data(show_spinner="Pronosticando todas las líneas…", max_entries=16)
@@ -1477,7 +1501,7 @@ alcance = abs(hash((HUELLA[:16], proceso, tuple(causas), tuple(equipos), horizon
 
 # Los valores escritos en una pestaña se conservan aunque esa pestaña no esté abierta.
 PERSISTENTES = ("meta_mes_", "presupuesto_", "meta_total_", "plan_", "umbral_", "mes_exp_", "secciones_pdf",
-                "autor_pdf", "notas_pdf", "formato_inf", "per_causas", "pri_dias", "prob_dias", "crit_", "per_avisos", "buscar_aviso", "per_cuad", "por_cuad", "ver_cuad", "ver_clase", "medir", "ver_val", "ver_pron")
+                "autor_pdf", "notas_pdf", "formato_inf", "per_causas", "pri_dias", "prob_dias", "alerta_", "crit_", "per_avisos", "buscar_aviso", "per_cuad", "por_cuad", "ver_cuad", "ver_clase", "medir", "ver_val", "ver_pron")
 for clave in list(st.session_state):
     if str(clave).startswith(PERSISTENTES):
         st.session_state[clave] = st.session_state[clave]
@@ -1497,6 +1521,11 @@ top = mf.con_equipo(rq).sort_values("Horas parada", ascending=False)
 acum = top["Horas parada"].cumsum() / max(top["Horas parada"].sum(), 1e-9)
 n80 = int((acum < 0.8).sum() + 1)
 base_lineas = datos[datos["inicio"] >= pd.Timestamp(desde)]
+
+
+def base_alertas() -> pd.DataFrame:
+    """Avisos de la línea elegida, sin los filtros de tipo de falla ni de equipo."""
+    return base_lineas if proceso == PLANTA else base_lineas[base_lineas["Proceso"] == proceso]
 
 
 def contexto_informe(autor: str = "", notas: str = "") -> dict:
@@ -1528,8 +1557,8 @@ def contexto_informe(autor: str = "", notas: str = "") -> dict:
 ARCHIVO = f"{proceso.replace(' ', '_')}_{CORTE:%Y%m%d}"
 MIME_PPT = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 
-t_pron, t_prior, t_prob, t_crit, t_equipos, t_causas, t_avisos, t_metas, t_lineas, t_val, t_inf = st.tabs(
-    ["Pronóstico", "Prioridades", "Fallas probables", "Criticidad", "Equipos", "Causas", "Avisos", "Metas y plan", "Líneas", "Validación", "Informe y método"],
+t_pron, t_alerta, t_prior, t_prob, t_crit, t_equipos, t_causas, t_avisos, t_metas, t_lineas, t_val, t_inf = st.tabs(
+    ["Pronóstico", "Alertas", "Prioridades", "Fallas probables", "Criticidad", "Equipos", "Causas", "Avisos", "Metas y plan", "Líneas", "Validación", "Informe y método"],
     key="pestana", on_change="rerun")
 
 # 1. Pronóstico
@@ -1774,6 +1803,77 @@ if t_prior.open:
                     "- **Qué incluir**: sale de patrones en los avisos. El alcance del trabajo lo define quien conoce el equipo.\n"
                     "- **Límite**: el modelo aprende del historial de avisos, así que dice dónde es más probable una falla, no el día exacto. Para anticipar una falla concreta hacen falta mediciones de condición, "
                     "como vibración, temperatura o corriente.")
+
+# Alertas: equipos concretos con probabilidad alta de fallar
+if t_alerta.open:
+    with t_alerta:
+        seccion("Equipos en alerta", "Equipos con probabilidad alta de fallar, con todos los avisos de la línea. Aquí no se aplican los filtros de tipo de falla ni de equipo")
+        o1, _ = st.columns([1.5, 1])
+        dias_al = o1.segmented_control("Plazo de la alerta", list(mf.ALERTAS), key=inicial("alerta_dias", 90), **UNO, label_visibility="collapsed", format_func=lambda d: f"Próximos {d} días") or 90
+        umbral_al = mf.ALERTAS[dias_al]
+        ta_ = alertas(base_alertas(), CORTE, dias_al, INICIOS)
+        if ta_.empty:
+            st.info("Los avisos de esta línea no traen código de equipo: no se puede avisar por equipo.")
+        else:
+            va_ = comprobar_alertas(base_lineas, CORTE, dias_al, INICIOS)
+            en_alerta = ta_[ta_["Alerta"]]
+            conclusion("mal" if len(en_alerta) else "info", nv.lectura_alertas(ta_, dias_al, umbral_al, "la planta" if proceso == PLANTA else proceso, va_, CORTE))
+            n_av = int(va_["avisados"].sum()) if len(va_) else 0
+            tarjetas = [("Equipos en alerta", f"{num(len(en_alerta))} de {num(len(ta_))}", f"Con {pct(umbral_al)} o más en {dias_al} días")]
+            if n_av:
+                tarjetas += [("Acierto de la alerta", pct(va_["fallaron"].sum() / n_av), f"{num(va_['fallaron'].sum())} de {num(n_av)} alertas pasadas, todas las líneas"),
+                             ("Todos los equipos", pct(va_["todos"].sum() / va_["equipos"].sum()), f"Los que fallaron en {dias_al} días, con alerta o sin ella")]
+            st.markdown("<div class='cuad tres'>" + "".join(f"<div><div class='q'>{a}</div><div class='v'>{b}</div><div class='d'>{c}</div></div>" for a, b, c in tarjetas) + "</div>", unsafe_allow_html=True)
+
+            nombre_al = lambda f: _corto(nv.equipo(f["Equipo"]), 24 if MOVIL else 44)
+            m = ta_.head(max(10, min(len(en_alerta) + 3, 20)))
+            st.session_state["_alertas_lista"], st.session_state["_alertas_barras"] = ta_["Equipo"].tolist(), len(m)
+            b_ = m.iloc[::-1]
+            ejes = [f"{nombre_al(f)}<br><span style='font-size:{9 if MOVIL else 11}px;color:#556b82'>{_corto(_codigo_equipo(f['Equipo']), 20)}{' · ' + f['Proceso'] if proceso == PLANTA else ''}</span>" for _, f in b_.iterrows()]
+            fig = go.Figure(go.Bar(y=list(range(len(b_))), x=100 * b_["Prob. falla"], orientation="h", marker_cornerradius=4, marker_color=np.where(b_["Alerta"], ROJO, AZUL_CLARO),
+                                   text=[pct(v) for v in b_["Prob. falla"]], textposition="inside", insidetextanchor="end", textangle=0, constraintext="none",
+                                   textfont=dict(color=np.where(b_["Alerta"], "#ffffff", NAVY).tolist(), size=12), showlegend=False,
+                                   customdata=np.stack([b_["Equipo"].map(nv.legible), b_["Tipo"].map(nv.tipo), 100 * b_["Prob. tipo"], b_["Fallas 12 m"], b_["Fallas 90 d"]], axis=-1),
+                                   hovertemplate="<b>%{customdata[0]}</b><br>Probabilidad: %{x:.0f} %<br>Tipo más probable: %{customdata[1]} (%{customdata[2]:.0f} %)"
+                                                 "<br>%{customdata[3]} fallas en 12 meses, %{customdata[4]} en los últimos 90 días<extra></extra>"))
+            fig.update_layout(bargap=.42)
+            fig = barras_h(estilo(fig, 130 + (40 if MOVIL else 42) * len(b_), f"Probabilidad de fallar en {dias_al} días",
+                                  f"En rojo, los equipos en alerta. La línea punteada marca el {pct(umbral_al)}. " + ("Toque" if MOVIL else "Clic en") + " una barra para abrir su ficha"))
+            fig.update_yaxes(tickvals=list(range(len(b_))), ticktext=ejes)
+            fig.update_xaxes(range=[0, max(100 * b_["Prob. falla"].max(), 100 * umbral_al) * 1.04])
+            fig.add_vline(x=100 * umbral_al, line=dict(color="#8fa0b1", dash="6px,4px", width=1.2), layer="below")
+            grafico(fig, key="barras_alertas", on_select=partial(_desde_alertas, "barras"), selection_mode="points")
+
+            if len(en_alerta):
+                seccion("Qué respalda cada alerta", "Marque una fila para abrir la ficha del equipo")
+                orden_al = ["Equipo", "Prob.", "Código SAP", "Tipo de falla más probable"] if MOVIL else ["Equipo", "Código SAP", "Prob.", "Tipo de falla más probable"]
+                vista_al = pd.DataFrame({
+                    "Línea": en_alerta["Proceso"], "Equipo": en_alerta["Equipo"].map(nv.equipo), "Código SAP": en_alerta["Equipo"].map(_codigo_equipo), "Prob.": 100 * en_alerta["Prob. falla"],
+                    "Tipo de falla más probable": [f"{nv.tipo(a)} ({pct(b)})" for a, b in zip(en_alerta["Tipo"], en_alerta["Prob. tipo"])], "Fallas en 12 meses": en_alerta["Fallas 12 m"],
+                    "Últimos 90 días": en_alerta["Fallas 90 d"], "Última falla": en_alerta["Última"], "Días sin fallar": en_alerta["Días sin falla"].round()})
+                st.dataframe(vista_al[[*(["Línea"] if proceso == PLANTA else []), *orden_al, "Fallas en 12 meses", "Últimos 90 días", "Última falla", "Días sin fallar"]],
+                             hide_index=True, width="stretch", key="tabla_alertas", on_select=partial(_desde_alertas, "tabla"), selection_mode="single-row",
+                             column_config={"Prob.": st.column_config.ProgressColumn(f"Prob. en {dias_al} días", format="%.0f %%", min_value=0, max_value=100), "Última falla": st.column_config.DatetimeColumn(format="DD/MM/YYYY"),
+                                            "Equipo": st.column_config.TextColumn(width=150 if MOVIL else 300), "Días sin fallar": st.column_config.NumberColumn(format="%.0f")})
+                st.caption("La lista sale también en el Excel de la barra lateral, una hoja por plazo.")
+
+            if n_av:
+                fig = go.Figure()
+                for y_, n_, k_ in ((va_["fallaron"], "En alerta y falló", AZUL), (va_["avisados"] - va_["fallaron"], "En alerta y no falló", "#c3ccd6")):
+                    fig.add_bar(x=va_["corte"], y=y_, name=n_, marker_color=k_, hovertemplate=f"%{{x|%d/%m/%Y}}: %{{y}}<extra>{n_}</extra>")
+                fig.update_layout(barmode="stack", bargap=.3)
+                fig = estilo(fig, 340, "Qué pasó con las alertas en fechas pasadas", f"Cada barra es una fecha: equipos que habrían estado en alerta y cuántos fallaron en los {dias_al} días siguientes. Todas las líneas")
+                fig.update_xaxes(showgrid=False, tickformat="%m/%Y", nticks=5 if MOVIL else 9); fig.update_yaxes(rangemode="tozero", nticks=5)
+                grafico(fig)
+            como_leer(
+                f"- **Cuándo se avisa**: {', '.join(f'{pct(u)} o más a {d} días' for d, u in mf.ALERTAS.items())}. A 7 días casi ningún equipo llega a una probabilidad alta, por eso no se ofrece.\n"
+                "- **Probabilidad**: sale del ritmo de avisos de cada equipo; un aviso de hace 6 meses pesa la mitad que uno de hoy.\n"
+                "- **Tipo de falla**: el más probable de ese equipo y, entre paréntesis, la probabilidad de que falle por ese tipo. No se avisa por síntoma: en las pruebas acertó mucho menos de lo que anunciaba.\n"
+                "- **Límites**: indica qué equipos tienen más riesgo en el plazo, no el día exacto. No cubre equipos sin avisos previos ni avisos a nombre de toda la línea. "
+                "Se actualiza al cargar un archivo nuevo de SAP.\n"
+                "- **Comprobación**: las fechas son cercanas entre sí y sus plazos se traslapan; el acierto es una referencia, no una garantía.")
+        if st.session_state.pop("_abrir_ficha", False) and st.session_state.get("ficha_eq"):
+            ficha_equipo(st.session_state["ficha_eq"])
 
 # 3. Fallas probables: zona, tipo de falla, equipo y causa, hasta donde los avisos lo sostienen
 def mapa_probables(t: pd.DataFrame, dias: int, elegida: tuple) -> go.Figure:
@@ -2770,6 +2870,10 @@ def reporte_excel() -> bytes:
         rq.to_excel(w, sheet_name="Riesgo_equipos", index=False)
         mf.cambios_equipos(unidad, CORTE, inicio_obs=inicio_obs).to_excel(w, sheet_name="Cambios_equipos", index=False)
         comp.to_excel(w, sheet_name="Comparativo_lineas", index=False)
+        for d in mf.ALERTAS:
+            t = alertas(base_alertas(), CORTE, d, INICIOS)
+            if len(t):
+                t[t["Alerta"]].drop(columns="Alerta").to_excel(w, sheet_name=f"Alertas_{d}_dias", index=False)
         sin_formulas(w.book)
         w.book.properties.title = f"{marca.PRODUCTO}: {nombre}"
     return buf.getvalue()

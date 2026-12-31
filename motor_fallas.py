@@ -1097,6 +1097,52 @@ def validar_detalle(df: pd.DataFrame, corte: pd.Timestamp, dias: int, inicios: d
     return {"bandas": b, "niveles": niveles, "aciertos": aciertos, "fechas": len(puntos)}
 
 
+# Desde qué probabilidad se avisa en cada plazo. En 24 fechas pasadas falló el 41 %, el 39 % y el 65 % de los equipos avisados,
+# frente al 2 %, 4 % y 9 % de todos los equipos. A 7 días casi ninguno llega a una probabilidad alta: no hay alerta.
+ALERTAS = {15: .30, 30: .30, 90: .50}
+
+
+def alertas_equipos(df: pd.DataFrame, corte: pd.Timestamp, dias: int, inicios: dict) -> pd.DataFrame:
+    """Probabilidad de cada equipo identificado en `dias`, su tipo de falla más probable y los avisos que lo respaldan.
+    `Alerta` marca los que llegan al umbral de `ALERTAS`. Usa todos los avisos de cada línea."""
+    r = _tasas(df["equipo"], df, corte, inicios, True).rename(columns={"clave": "Equipo"})
+    r = r[~r["Equipo"].str.endswith(("[No]", "[s/c]"))]
+    if r.empty:
+        return pd.DataFrame()
+    par = pd.DataFrame({"clave": _clave(df, ["equipo", "causa"]), "Equipo": df["equipo"], "Tipo": df["causa"], "Proceso": df["Proceso"]}).drop_duplicates(["Proceso", "clave"])
+    t = _tasas(_clave(df, ["equipo", "causa"]), df, corte, inicios, True).merge(par, on=["Proceso", "clave"])
+    t = t.sort_values("tasa", ascending=False, kind="stable").drop_duplicates(["Proceso", "Equipo"])
+    r = r.merge(t[["Proceso", "Equipo", "Tipo", "tasa"]].rename(columns={"tasa": "tasa_tipo"}), on=["Proceso", "Equipo"])
+    r["Prob. falla"] = prob_equipo(r["tasa"] * dias)
+    r["Prob. tipo"] = np.minimum(prob_equipo(r["tasa_tipo"] * dias), r["Prob. falla"])
+    edad = (corte - df["inicio"]) / pd.Timedelta(days=1)
+    g = df.assign(n12=edad <= 365, n90=edad <= 90).groupby(["Proceso", "equipo"]).agg(
+        Avisos=("inicio", "size"), n12=("n12", "sum"), n90=("n90", "sum"), Última=("inicio", "max")).reset_index()
+    r = r.merge(g.rename(columns={"equipo": "Equipo", "n12": "Fallas 12 m", "n90": "Fallas 90 d"}), on=["Proceso", "Equipo"])
+    r["Días sin falla"] = (corte - r["Última"]) / pd.Timedelta(days=1)
+    r["Alerta"] = r["Prob. falla"] >= ALERTAS[dias]
+    return r.sort_values(["Prob. falla", "Avisos"], ascending=False, ignore_index=True).drop(columns=["tasa", "tasa_tipo"])
+
+
+def validar_alertas(df: pd.DataFrame, corte: pd.Timestamp, dias: int, inicios: dict, cortes: int = 24) -> pd.DataFrame:
+    """Repite las alertas en fechas de los dos últimos años, con los avisos de entonces. Por fecha: equipos avisados,
+    cuántos fallaron, la probabilidad anunciada, equipos en total y cuántos de todos ellos fallaron."""
+    filas = []
+    for c in pd.date_range(corte - pd.Timedelta(days=720), corte - pd.Timedelta(days=dias), periods=cortes):
+        u = df[df["Proceso"].isin([p for p, i in inicios.items() if (c - i).days >= 365])]
+        antes, luego = u[u["inicio"] <= c], u[(u["inicio"] > c) & (u["inicio"] <= c + pd.Timedelta(days=dias))]
+        if len(antes) < 20:
+            continue
+        t = alertas_equipos(antes, c, dias, inicios)
+        if t.empty:
+            continue
+        fallo = pd.MultiIndex.from_frame(t[["Proceso", "Equipo"]]).isin(pd.MultiIndex.from_frame(luego[["Proceso", "equipo"]]))
+        a = t["Alerta"].to_numpy()
+        filas.append({"corte": c, "avisados": int(a.sum()), "fallaron": int(fallo[a].sum()), "anunciada": float(t["Prob. falla"][a].sum()),
+                      "equipos": len(t), "todos": int(fallo.sum())})
+    return pd.DataFrame(filas)
+
+
 def detalle_probable(df: pd.DataFrame, corte: pd.Timestamp, proceso: str, zona: str, causa: str) -> dict:
     """Equipos y causas de una combinación, con el peso de cada uno según sus avisos (los recientes cuentan más)."""
     a = df[(df["Proceso"] == proceso) & (df["zona"] == zona) & (df["causa"] == causa)]
