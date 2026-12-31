@@ -6,6 +6,8 @@ import re
 import numpy as np
 import pandas as pd
 
+from motor_fallas import SIN_EQUIPO, _sin_tildes, con_equipo
+
 MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
          "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
 
@@ -30,11 +32,12 @@ def mes(ts: pd.Timestamp) -> str:
 
 
 _MENORES = {"DE", "DEL", "LA", "EL", "LOS", "LAS", "Y", "A", "AL", "EN", "CON", "PARA", "POR"}
-_TILDES = {"HIDRAULICAS": "Hidráulicas", "NEUMATICAS": "Neumáticas", "GALVANIZACION": "Galvanización", "HIDRAULICO": "Hidráulico",
-           "HIDRAULICA": "Hidráulica", "NEUMATICO": "Neumático", "NEUMATICA": "Neumática", "LINEA": "Línea", "LAMINA": "Lámina",
-           "TUBERIA": "Tubería", "MAQUINA": "Máquina", "AUTOMATICO": "Automático", "AUTOMATA": "Autómata", "FORMACION": "Formación",
-           "MAGNETICO": "Magnético", "HIDROGENO": "Hidrógeno", "MODULO": "Módulo", "TRASLACION": "Traslación", "ESTACION": "Estación",
-           "TERMICO": "Térmico", "MOVIL": "Móvil", "DEFORMACION": "Deformación"}
+_TILDES = {_sin_tildes(w): w.capitalize() for w in """
+HIDRÁULICAS NEUMÁTICAS GALVANIZACIÓN HIDRÁULICO HIDRÁULICA NEUMÁTICO NEUMÁTICA LÍNEA LÁMINA TUBERÍA MÁQUINA AUTOMÁTICO AUTÓMATA FORMACIÓN MAGNÉTICO HIDRÓGENO MÓDULO TRASLACIÓN
+ESTACIÓN TÉRMICO MÓVIL DEFORMACIÓN MECÁNICAS ELÉCTRICAS ELECTRÓNICAS ELÉCTRICA ELÉCTRICO ELECTROLÍTICA ALIMENTACIÓN APLICACIÓN ARMÓNICO CAÍDA CÁMARA CÓDIGO COMBUSTIÓN COMUNICACIÓN CORROSIÓN DISTRIBUCIÓN
+ELONGACIÓN EMULSIÓN ENERGÉTICA EVACUACIÓN EXPANSIÓN EXTRACCIÓN FRÍO GRÚA GRÚAS GUÍA INSPECCIÓN INSTRUMENTACIÓN LÍQUIDO LUBRICACIÓN NITRÓGENO NIVELACIÓN ÓSMOSIS PARTÍCULA PÓRTICO POSICIÓN PREPARACIÓN QUÍMICO
+RECIRCULACIÓN REFRIGERACIÓN REPOSICIÓN ROCÍO RODILLERÍA SECCIÓN SOLUCIÓN SUBESTACIÓN SUPERVISIÓN TENSIÓN TRANSLACIÓN TRANSMISIÓN TÚNEL VESTÍBULO
+""".split()}
 
 
 def _palabra(w: str, primera: bool) -> str:
@@ -47,6 +50,8 @@ def _palabra(w: str, primera: bool) -> str:
 
 def legible(texto: str) -> str:
     """Texto de SAP en mayúsculas → escritura normal, sin tocar códigos."""
+    if texto == SIN_EQUIPO:
+        return "Sin equipo identificado"
     t = re.sub(r"\s*\[No\]\s*$", "", str(texto))      # «[No]» = aviso sin código de equipo
     if t != t.upper():
         return t
@@ -62,12 +67,13 @@ def legible(texto: str) -> str:
 def tipo(texto: str) -> str:
     """Tipo de falla, síntoma o causa raíz de SAP como frase: «NO ACCIONA» → «No acciona»."""
     t = str(texto)
-    return _TILDES.get(t) or re.sub(r"\b(?:lgc|lpc|tub)\d{1,2}\b", lambda m: m.group(0).upper(), t.capitalize(), flags=re.I)
+    t = re.sub(r"[^\W\d_]+", lambda m: _TILDES.get(m.group(0), m.group(0)).upper(), t) if t == t.upper() else t
+    return re.sub(r"\b(?:lgc|lpc|tub)\d{1,2}\b", lambda m: m.group(0).upper(), t.capitalize(), flags=re.I)
 
 
 def equipo(nombre: str) -> str:
     """Nombre del equipo para textos y gráficos: sin el código SAP entre corchetes y en escritura normal."""
-    return legible(re.sub(r"\s*\[[^\]]*\]\s*$", "", str(nombre)) or str(nombre))
+    return legible(nombre if nombre == SIN_EQUIPO else re.sub(r"\s*\[[^\]]*\]\s*$", "", str(nombre)) or str(nombre))
 
 
 def tendencia(actual: float, anterior: float | None) -> tuple[str, str, float]:
@@ -121,8 +127,9 @@ def resumen_ejecutivo(nombre: str, horizonte: int, inicio: pd.Timestamp, fin: pd
     espera = (f"El pronóstico parte del ritmo {ritmo}. En {conf} de cada 100 escenarios el total queda entre "
               f"**{num(f_lo)} y {num(f_hi)} fallas** y entre **{num(h_lo)} y {num(h_hi)} horas**. "
               f"El promedio es de **{num(fallas.mean() / horizonte, 1)} fallas por mes**.")
-    if len(rq):
-        eq = rq.nlargest(3, "Horas esperadas")
+    con = con_equipo(rq)
+    if len(con):
+        eq = con.nlargest(3, "Horas esperadas")
         parte = eq["Horas esperadas"].sum() / max(rq["Horas esperadas"].sum(), 1e-9)
         concentra = (f"En los próximos {ventana} días, los equipos con más horas de parada esperadas son "
                      + ", ".join(f"**{equipo(e)}** ({num(h, 1 if h >= .1 else 2)}\u00a0h)" for e, h in zip(eq["Equipo"], eq["Horas esperadas"]))
@@ -267,32 +274,38 @@ def lectura_equipos(rq: pd.DataFrame, ventana: int, n80: int, por_dia: float | N
         return "No hay equipos en la selección."
     extra = (por_dia or 0) * ventana - rq["Fallas esperadas"].sum()
     resto = f", y cerca de {num(extra, 1)} más en equipos que aún no tienen avisos registrados" if extra >= 0.5 else ""
-    probables = rq.sort_values("Prob. falla", ascending=False).head(3)
-    impacto = rq.nlargest(3, "Horas esperadas")
+    con, sin = con_equipo(rq), rq[rq["Equipo"] == SIN_EQUIPO]
+    if con.empty:
+        return "Los avisos de la selección están a nombre de toda la línea: no dicen qué equipo falló."
+    aparte = (f" Otras **{num(sin['Fallas esperadas'].sum(), 1)}** se esperan en avisos hechos a nombre de toda la línea, que no dicen qué equipo falló "
+              f"({num(sin['Fallas'].sum())} en el historial, con {num(sin['Horas parada'].sum())}\u00a0h).") if len(sin) else ""
+    probables = con.sort_values("Prob. falla", ascending=False).head(3)
+    impacto = con.nlargest(3, "Horas esperadas")
     lista = lambda d, col, f: ", ".join(f"**{equipo(e)}** ({f(v)})" for e, v in d[["Equipo", col]].itertuples(index=False, name=None))
     return (
         f"**Más probables de fallar en los próximos {ventana} días:** "
         f"{lista(probables, 'Prob. falla', pct)}.\n\n"
         f"**Más horas de parada esperadas** (fallas esperadas × horas por falla): "
         f"{lista(impacto, 'Horas esperadas', lambda v: num(v, 1 if v >= .1 else 2) + '\u00a0h')}.\n\n"
-        f"Entre todos los equipos de la lista se esperan **{num(rq['Fallas esperadas'].sum(), 1)} fallas**{resto}. "
-        f"En el historial, **{n80} de {num(len(rq))} equipos** reúnen el 80 % de las horas perdidas."
+        f"Entre todos los equipos de la lista se esperan **{num(con['Fallas esperadas'].sum(), 1)} fallas**{resto}.{aparte} "
+        f"En el historial, **{n80} de {num(len(con))} equipos** reúnen el 80 % de las horas perdidas en equipos identificados."
     )
 
 
-def lectura_causas(df: pd.DataFrame) -> str:
+def lectura_causas(df: pd.DataFrame, historial: pd.DataFrame, periodo: str) -> str:
+    """Tipo de falla y síntoma principales de `df`, los avisos de `periodo`; la época del año sale de todo el historial."""
     total = len(df)
     causas = df["causa"].value_counts()
     c, nc = causas.index[0], causas.iloc[0]
     sint = df[df["causa"] == c]["sintoma"].value_counts()
     horas = df.groupby("causa")["duracion_h"].sum().sort_values(ascending=False)
     # promedio por mes del año: fallas de ese mes / veces que ese mes aparece en el período observado
-    observados = pd.period_range(df["inicio"].min(), df["inicio"].max(), freq="M").month
+    observados = pd.period_range(historial["inicio"].min(), historial["inicio"].max(), freq="M").month
     veces = pd.Series(observados).value_counts()
-    por_mes = (df.groupby(df["inicio"].dt.month).size() / veces).dropna()
+    por_mes = (historial.groupby(historial["inicio"].dt.month).size() / veces).dropna()
     pico = int(por_mes.idxmax())
     texto = (
-        f"**{tipo(c)}** reúne el **{pct(nc / total)}** de las fallas del historial; dentro de ese grupo el síntoma más común es "
+        f"**{tipo(c)}** reúne el **{pct(nc / total)}** de las fallas en {periodo}; dentro de ese grupo el síntoma más común es "
         f"**{tipo(sint.index[0]).lower()}**. "
     )
     if horas.index[0] != c:
@@ -327,7 +340,7 @@ def enfoque_zona(f: pd.Series, e: dict, alta_h: float) -> list[tuple[str, str]]:
     if e["n90"] >= 3 and e["n90"] >= 1.5 * e["previas"]:
         r.append(("Atender primero: va en aumento", f"{num(e['n90'])} fallas en los últimos 90 días; al ritmo de los 9 meses anteriores serían {num(e['previas'], 1)}"))
     if f["Horas por falla"] >= alta_h:
-        r.append(("Tener listos repuestos y procedimiento", f"cada falla detiene unas {num(f['Horas por falla'], 1)} h"))
+        r.append(("Tener listos repuestos y procedimiento", f"se estiman unas {num(f['Horas por falla'], 1)} h por falla"))
     if len(e["causa"]) and e["causa"].iloc[0] >= 3 and e["causa"].iloc[0] / e["n_rec"] >= .25:
         r.append((f"Buscar el origen de «{tipo(e['causa'].index[0]).lower()}»", f"es la causa anotada en {num(e['causa'].iloc[0])} de {num(e['n_rec'])} avisos recientes"))
     if f["Crítico"]:
@@ -450,6 +463,8 @@ def lectura_cuadrantes(t: pd.DataFrame, mp: float, mh: float, nombre: str, perio
     texto = (f"{periodo}, {nombre} registró **{num(paradas)} parada{'s' if paradas != 1 else ''}** y **{cuanto(horas)} horas de parada** "
              f"en **{num(len(t))} {varios if len(t) != 1 else uno}**. ")
     prom = f"el promedio por {uno} en paradas ({promedio(mp)}) y en horas ({promedio(mh)} h)"
+    if t["Cuadrante"].iat[0] == "Sin comparación":
+        return texto + f"Es **{rotulo(t['Nombre'].iat[0])}**. Al ser {'la única' if articulo == 'Las' else 'el único'}, no hay con qué comparar para ubicarl{'a' if articulo == 'Las' else 'o'} en un cuadrante."
     if len(t) <= 3:
         return (texto + "; ".join(f"**{rotulo(r['Nombre'])}** ({cifras(r)}) está en «{r['Cuadrante'].lower()}»" for _, r in t.iterrows())
                 + f". La referencia es {prom} de {referencia}.")

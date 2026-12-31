@@ -136,7 +136,7 @@ def graf_trayectorias(mensual: pd.DataFrame, meses: pd.DatetimeIndex, matriz: np
 
 
 def graf_pareto(rq: pd.DataFrame) -> io.BytesIO:
-    top = rq.sort_values("Horas parada", ascending=False)
+    top = nv.con_equipo(rq).sort_values("Horas parada", ascending=False)
     acum = (top["Horas parada"].cumsum() / max(top["Horas parada"].sum(), 1e-9)).head(15).to_numpy()[::-1]
     top = top.head(15).iloc[::-1]
     nombres = [e if len(e) <= 42 else e[:40] + "…" for e in top["Equipo"].map(nv.equipo)]
@@ -225,22 +225,18 @@ def graf_validacion(vc: pd.DataFrame) -> io.BytesIO:
 
 def graf_comparativo(comp: pd.DataFrame) -> io.BytesIO:
     fig, (a1, a2) = plt.subplots(1, 2, figsize=(7.6, 2.9), gridspec_kw={"width_ratios": [1, 1.15]})
-    a1.scatter(comp["Fallas media"], comp["Horas media"], s=comp["Reparación media (h)"] * 45, color=AZUL, alpha=0.6,
-               edgecolor=NAVY)
-    for _, r in comp.iterrows():
-        a1.annotate(r["Proceso"], (r["Fallas media"], r["Horas media"]), xytext=(0, 7), textcoords="offset points",
-                    ha="center", fontsize=7, color=NAVY)
-    a1.axvline(comp["Fallas media"].mean(), color=GRIS_T, ls=":", lw=0.9)
-    a1.axhline(comp["Horas media"].mean(), color=GRIS_T, ls=":", lw=0.9)
-    a1.set_xlabel("Fallas esperadas"); a1.set_ylabel("Horas esperadas"); a1.set_title("Frecuencia contra impacto")
-    a1.margins(0.18)
     x = np.arange(len(comp))
+    a1.bar(x, comp["Horas media"], color=AZUL, alpha=0.85, width=0.6,
+           yerr=[comp["Horas media"] - comp["Horas bajo"], comp["Horas alto"] - comp["Horas media"]], error_kw=dict(ecolor=GRIS_T, lw=0.9, capsize=2.5))
+    a1.scatter(x, comp["Horas 12 m"], marker="D", color=AMBAR, zorder=3, s=26)
+    a1.set_xticks(x, comp["Proceso"], fontsize=7); a1.grid(axis="x", visible=False)
+    a1.set_title("Horas de parada", fontsize=8.5); a1.tick_params(axis="y", labelsize=7)
     a2.bar(x, comp["Fallas media"], color=AZUL, alpha=0.85, width=0.6, label="Pronóstico",
            yerr=[comp["Fallas media"] - comp["Fallas bajo"], comp["Fallas alto"] - comp["Fallas media"]],
            error_kw=dict(ecolor=GRIS_T, lw=0.9, capsize=2.5))
     a2.scatter(x, comp["Últimos 12 m"], marker="D", color=AMBAR, zorder=3, s=26, label="Últimos 12 meses")
     a2.set_xticks(x, comp["Proceso"], fontsize=7); a2.grid(axis="x", visible=False)
-    a2.set_title("Fallas esperadas frente al último año"); a2.legend(loc="upper left", bbox_to_anchor=(0, -0.1), ncol=2)
+    a2.set_title("Fallas", fontsize=8.5); a2.tick_params(axis="y", labelsize=7); a2.legend(loc="upper left", bbox_to_anchor=(0, -0.1), ncol=2)
     return _png(fig)
 
 
@@ -415,8 +411,8 @@ def generar(c: dict, secciones: list[str]) -> bytes:
                            num(np.percentile(tot_h, lo), 1), num(tot_h.mean(), 1), num(np.percentile(tot_h, hi), 1)]
         pdf.tabla(tb, (16, 20, 22, 20, 24, 24, 24, 24), "CENTER")
 
-    if "equipos" in secciones and len(c["rq"]):
-        rq = c["rq"]
+    if "equipos" in secciones and len(nv.con_equipo(c["rq"])):
+        rq = nv.con_equipo(c["rq"])
         pdf.add_page()
         pdf.titulo("Riesgo por equipo", f"Probabilidad y número esperado de fallas en los próximos {c['ventana']} días")
         pdf.recuadro(c["lectura_equipos"])
@@ -486,7 +482,7 @@ def generar(c: dict, secciones: list[str]) -> bytes:
         pdf.parrafo(
             "**Datos.** Cada aviso de SAP con parada es una falla. "
             + ("Se usan todas las duraciones registradas.\n\n" if c["pct_parada"] >= 100 else
-               f"Se descartan los avisos con duración por encima del percentil P{c['pct_parada']:g}.\n\n") +
+               f"No se usan las duraciones por encima del percentil P{c['pct_parada']:g}; esas fallas sí se cuentan.\n\n") +
             f"**Ritmo de fallas.** Se toma del período de referencia: {c['base'].lower()}.\n\n"
             "**Patrón entre fallas.** Se ajustan Weibull, Gamma, Lognormal y Exponencial al tiempo entre fallas y se "
             "elige la de menor AIC.\n\n"
@@ -502,7 +498,7 @@ def generar(c: dict, secciones: list[str]) -> bytes:
             ("Monte Carlo", "Simulación de miles de futuros posibles a partir del historial."),
             (f"P{lo} / P{hi}", f"Escenario bajo y alto: entre ambos cae el resultado {conf} de cada 100 veces."),
             ("MTBF", "Tiempo medio entre fallas. Más alto es mejor."),
-            ("MTTR", "Tiempo medio de reparación. Más bajo es mejor."),
+            ("MTTR", "Horas de parada por falla, según la duración registrada en el aviso."),
             ("Disponibilidad por fallas", "Tiempo calendario sin parada por avisos de falla. "
                                            "No incluye paradas programadas; no equivale a la disponibilidad del OEE."),
             ("β de Weibull", "Riesgo frente al tiempo desde la última falla: < 1 baja · ≈ 1 constante · > 1 sube."),

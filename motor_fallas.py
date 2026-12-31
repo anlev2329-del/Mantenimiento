@@ -45,27 +45,81 @@ DIAS_RITMO = 365          # el ritmo de fallas se mide con los últimos 12 meses
 DIAS_PARADAS = 730        # la duración de las paradas, con los últimos 24 (las largas son escasas)
 INCERTIDUMBRE_RITMO = 0.30  # desviación (log) con que el ritmo futuro se aparta del último año
 VIDA_MEDIA_EQUIPO = 180   # días en que un aviso pierde la mitad de su peso en el riesgo por equipo
+VIDA_MEDIA_PARADA = 365   # lo mismo para las horas que detiene cada falla: varían más y necesitan más memoria
 BASES = {"reciente": "Últimos 12 meses", "completo": "Todo el historial"}
 
 
-def _hora_a_timedelta(v) -> pd.Timedelta:
+def _hora_a_timedelta(v) -> pd.Timedelta | None:
+    """Hora del día en cualquiera de las formas en que llega de Excel; None si no hay hora o no se entiende."""
     if isinstance(v, dt.datetime):
         v = v.time()
     if isinstance(v, dt.time):
         return pd.Timedelta(hours=v.hour, minutes=v.minute, seconds=v.second)
-    if v is None or (isinstance(v, float) and np.isnan(v)):
-        return pd.Timedelta(0)
+    if isinstance(v, dt.timedelta):
+        return pd.Timedelta(v)
+    if v is None or pd.isna(v):
+        return None
     if isinstance(v, (int, float)):
         return pd.Timedelta(days=float(v) % 1)
-    try:
-        return pd.to_timedelta(str(v).strip())
-    except (ValueError, TypeError):
-        return pd.Timedelta(0)
+    m = re.search(r"(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([ap])?", str(v).lower())
+    if not m or int(m[1]) > 24 or int(m[2]) > 59:
+        return None
+    h = int(m[1]) % 12 + 12 * (m[4] == "p") if m[4] else int(m[1])
+    return pd.Timedelta(hours=h, minutes=int(m[2]), seconds=int(m[3] or 0))
+
+
+def _fechas(serie: pd.Series) -> pd.Series:
+    """Fechas de Excel, números de serie o texto. El texto se lee como año-mes-día o, si no, como día/mes/año."""
+    if pd.api.types.is_datetime64_any_dtype(serie):
+        return serie
+    def leer(v):
+        if v is None or pd.isna(v):
+            return pd.NaT
+        if isinstance(v, (dt.datetime, dt.date)):
+            return pd.Timestamp(v)
+        if isinstance(v, (int, float)):
+            return pd.Timestamp("1899-12-30") + pd.Timedelta(days=float(v)) if 20000 < v < 80000 else pd.NaT
+        t = str(v).strip()
+        a, d = re.match(r"(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})", t), re.match(r"(\d{1,2})[-/.](\d{1,2})[-/.](\d{4}|\d{2})(?!\d)", t)
+        if not (a or d):
+            return pd.NaT
+        ano, mes, dia = (int(a[1]), int(a[2]), int(a[3])) if a else (int(d[3]) + 2000 * (len(d[3]) == 2), int(d[2]), int(d[1]))
+        try:
+            return pd.Timestamp(ano, mes, dia) + (_hora_a_timedelta(t[(a or d).end():]) or pd.Timedelta(0))
+        except ValueError:
+            return pd.NaT
+    return pd.to_datetime(serie.map(leer))
+
+
+def _numeros(serie: pd.Series, miles: bool = False) -> pd.Series:
+    """Números, aunque vengan como texto con coma decimal. `miles`: «850.000» son miles (importes), no decimales."""
+    if pd.api.types.is_numeric_dtype(serie):
+        return serie.astype(float)
+    def leer(v):
+        if v is None or pd.isna(v):
+            return np.nan
+        if isinstance(v, (int, float)):
+            return float(v)
+        if isinstance(v, (dt.time, dt.timedelta)):
+            return _hora_a_timedelta(v) / pd.Timedelta(hours=1)
+        t = re.sub(r"[^\d.,:\-]", "", str(v))
+        if re.fullmatch(r"\d+:\d{2}(:\d{2})?", t):
+            p = [int(x) for x in t.split(":")]
+            return p[0] + p[1] / 60 + (p[2] / 3600 if len(p) == 3 else 0)
+        if "," in t and "." in t:                           # el último separador es el decimal
+            t = t.replace(".", "").replace(",", ".") if t.rfind(",") > t.rfind(".") else t.replace(",", "")
+        elif t.count(".") > 1 or t.count(",") > 1 or (miles and re.fullmatch(r"-?\d{1,3}[.,]\d{3}", t)):
+            t = re.sub(r"[.,]", "", t)
+        try:
+            return float(t.replace(",", "."))
+        except ValueError:
+            return np.nan
+    return serie.map(leer).astype(float)
 
 
 def _texto(serie: pd.Series) -> pd.Series:
     def limpiar(v):
-        if v is None or (isinstance(v, float) and np.isnan(v)):
+        if v is None or pd.isna(v):
             return pd.NA
         if isinstance(v, float) and v.is_integer():
             v = int(v)
@@ -87,6 +141,15 @@ def _unificar(serie: pd.Series) -> pd.Series:
     return serie.map({t: preferida[_sin_tildes(t)] for t in serie.unique()}).astype("string")
 
 
+def _momento(df: pd.DataFrame, cual: str) -> pd.Series:
+    """Fecha y hora de «Inicio» o «Fin» del aviso; sin hora escrita, la que traiga la fecha."""
+    fecha = _fechas(df[f"Fecha_{cual}_averia"])
+    if f"Hora_{cual}_averia" not in df:
+        return fecha
+    hora = pd.to_timedelta(df[f"Hora_{cual}_averia"].map(_hora_a_timedelta))
+    return (fecha.dt.normalize() + hora).where(hora.notna(), fecha)
+
+
 def cargar_fallas_rapido(contenido: bytes, csv) -> pd.DataFrame | None:
     """Los mismos datos leídos del CSV de preparar_web.py; None si el CSV no corresponde a ese Excel."""
     try:
@@ -102,6 +165,7 @@ def cargar_fallas_rapido(contenido: bytes, csv) -> pd.DataFrame | None:
 
 
 def cargar_fallas(fuente) -> pd.DataFrame:
+    """Un aviso por fila, listo para calcular. `attrs["carga"]` cuenta lo que no se pudo leer, para mostrarlo."""
     df = fuente if isinstance(fuente, pd.DataFrame) else pd.read_excel(fuente)
     df.columns = [str(c).strip() for c in df.columns]
     faltan = COLUMNAS_REQUERIDAS - set(df.columns)
@@ -109,14 +173,28 @@ def cargar_fallas(fuente) -> pd.DataFrame:
         raise ValueError(f"Al archivo le faltan columnas: {', '.join(sorted(faltan))}")
 
     df = df[df["Proceso"].notna()].copy()
-    df["Proceso"] = df["Proceso"].astype(str).str.strip()
-    df = df[~df["Proceso"].str.startswith(("Total", "Filtros"))]
+    df["Proceso"] = df["Proceso"].astype(str).str.replace(r"[<>&\"']", "", regex=True).str.strip().str.upper()
+    df = df[~df["Proceso"].str.startswith(("TOTAL", "FILTROS"))]
+    if df.empty:
+        raise ValueError("no tiene avisos de falla")
 
-    fecha = pd.to_datetime(df["Fecha_Inicio_averia"], errors="coerce")
-    hora = df["Hora_Inicio_averia"].map(_hora_a_timedelta) if "Hora_Inicio_averia" in df else pd.Timedelta(0)
-    df["inicio"] = fecha + hora
+    df["inicio"] = _momento(df, "Inicio")
+    filas, sin_fecha = len(df), int(df["inicio"].isna().sum())
+    if sin_fecha > .05 * filas:
+        raise ValueError(f"{sin_fecha} de {filas} filas no tienen una fecha de inicio que se pueda leer. Use fechas de Excel o el formato día/mes/año")
     df = df[df["inicio"].notna()].copy()
-    df["duracion_h"] = pd.to_numeric(df["Duracion_de_parada (Horas)"], errors="coerce")
+    futuras = df["inicio"] > pd.Timestamp.now() + pd.Timedelta(days=1)
+    if futuras.mean() > .05:                                                    # son muchas: lo errado es el reloj del equipo
+        futuras[:] = False
+    carga = {"filas": filas, "sin_fecha": sin_fecha,
+             "futuras": [f"{a} ({f:%d/%m/%Y})" for a, f in zip(_texto(df["Codigo_Aviso"]).fillna("sin número") if "Codigo_Aviso" in df else ["sin número"] * len(df),
+                                                                df["inicio"]) if f > pd.Timestamp.now() + pd.Timedelta(days=1)] if futuras.any() else []}
+    df = df[~futuras].copy()
+    escrita = df["Duracion_de_parada (Horas)"].notna()
+    df["duracion_h"] = _numeros(df["Duracion_de_parada (Horas)"])
+    carga["sin_duracion"], carga["negativas"] = int((escrita & df["duracion_h"].isna()).sum()), int((df["duracion_h"] < 0).sum())
+    if carga["sin_duracion"] > .05 * len(df):
+        raise ValueError(f"{carga['sin_duracion']} de {len(df)} duraciones de parada no se pueden leer como número de horas")
 
     for c in ("Codigo_Activo", "Ubicacion_tecnica", "Codigo_Aviso"):              # opcionales en el archivo; la matriz ABC las consulta
         if c not in df:
@@ -138,7 +216,7 @@ def cargar_fallas(fuente) -> pd.DataFrame:
     df["aviso"] = col("Codigo_Aviso").str.replace(r"\.0$", "", regex=True).fillna("")
     df["zona"] = _unificar(col("Ubicacion_tecnica").fillna("Sin ubicación").str.upper())
     if "Fecha_Fin_averia" in df and "Hora_Fin_averia" in df:                     # horas entre inicio y fin, para revisar la duración
-        fin = pd.to_datetime(df["Fecha_Fin_averia"], errors="coerce") + df["Hora_Fin_averia"].map(_hora_a_timedelta)
+        fin = _momento(df, "Fin")
         con_hora = df["Hora_Fin_averia"].notna() & (df["Hora_Inicio_averia"].notna() if "Hora_Inicio_averia" in df else False)
         df["lapso_h"] = ((fin - df["inicio"]) / pd.Timedelta(hours=1)).where(con_hora)
     else:
@@ -147,7 +225,25 @@ def cargar_fallas(fuente) -> pd.DataFrame:
     clave = ["Proceso", "aviso", "equipo", "inicio"]
     df["filas"] = df.groupby(clave)["aviso"].transform("size").where(df["aviso"] != "", 1)
     df = df[(df["aviso"] == "") | ~df.duplicated(clave)]
-    return df.sort_values("inicio").reset_index(drop=True)
+    df = df.sort_values("inicio").reset_index(drop=True)
+    df.attrs["carga"] = carga
+    return df
+
+
+SIN_EQUIPO = "SIN EQUIPO IDENTIFICADO [No]"
+
+
+def marcar_sin_equipo(df: pd.DataFrame, generales: set[str]) -> pd.DataFrame:
+    """Un aviso sin código cuyo «equipo» es el nombre de la línea completa no dice qué equipo falló: se marca así para
+    no presentarlo como un equipo. La falla y sus horas siguen contando."""
+    nombres = [e for e in df["equipo"].unique() if e.endswith(("[No]", "[s/c]"))]
+    linea = {e for e in nombres if _nombre_ubicacion(e.rsplit("[", 1)[0]) in generales or e.startswith("ACTIVO S/C")}
+    return df.assign(equipo=df["equipo"].mask(df["equipo"].isin(linea), SIN_EQUIPO))
+
+
+def con_equipo(t: pd.DataFrame, columna: str = "Equipo") -> pd.DataFrame:
+    """Las filas que corresponden a un equipo concreto."""
+    return t[t[columna] != SIN_EQUIPO]
 
 
 def revision_avisos(df: pd.DataFrame) -> dict[str, pd.DataFrame]:
@@ -329,13 +425,17 @@ def _poisson_gamma(conteos: np.ndarray, medias: np.ndarray, rng: np.random.Gener
     return rng.poisson(medias)
 
 
-def indicadores(df: pd.DataFrame, fin: pd.Timestamp, dias: float, n_lineas: int = 1) -> dict:
-    """Fallas, horas, MTBF, MTTR y disponibilidad en los `dias` anteriores a `fin`."""
+def indicadores(df: pd.DataFrame, fin: pd.Timestamp, dias: float, n_lineas: int = 1, inicios: list[pd.Timestamp] | None = None) -> dict:
+    """Fallas, horas, MTBF, MTTR y disponibilidad en los `dias` anteriores a `fin`. `inicios`: desde cuándo tiene avisos cada
+    línea; las que empezaron después solo aportan sus días al tiempo observado."""
+    dias_linea = dias * max(n_lineas, 1)
+    if inicios:
+        dias_linea = max(sum(min(dias, max((fin - i) / pd.Timedelta(days=1), 0)) for i in inicios), 1.0)
     g = df[(df["inicio"] > fin - pd.Timedelta(days=dias)) & (df["inicio"] <= fin)]
-    n, horas = len(g), float(g["duracion_h"].clip(lower=0).sum())
+    n, horas, medidas = len(g), float(g["duracion_h"].clip(lower=0).sum()), int(g["duracion_h"].notna().sum())
     return {"fallas": n, "horas": horas, "dias": dias,
-            "mtbf_h": dias * 24 / max(n, 1), "mttr_h": horas / n if n else 0.0,
-            "disponibilidad": max(0.0, 1 - horas / (dias * 24 * max(n_lineas, 1)))}
+            "mtbf_h": dias * 24 / max(n, 1), "mttr_h": horas / medidas if medidas else 0.0,
+            "disponibilidad": max(0.0, 1 - horas / (dias_linea * 24))}
 
 
 @dataclass
@@ -382,8 +482,10 @@ class Analisis:
 
 
 def analizar_unidad(df: pd.DataFrame, corte: pd.Timestamp, cfg: ConfigSim,
-                    inicio_obs: pd.Timestamp | None = None, n_lineas: int | None = None) -> Analisis:
-    """`inicio_obs`: desde cuándo se registran avisos de la línea (no la primera falla de la selección)."""
+                    inicio_obs: pd.Timestamp | None = None, n_lineas: int | None = None,
+                    inicios: dict[str, pd.Timestamp] | None = None) -> Analisis:
+    """`inicio_obs`: desde cuándo se registran avisos de la línea (no la primera falla de la selección).
+    `inicios`: lo mismo para cada línea, cuando la selección reúne varias que no empezaron a la vez."""
     if len(df) < 6:
         raise ValueError("Se necesitan al menos 6 fallas en la selección para pronosticar. Amplíe los filtros.")
     tbf = tiempos_entre_fallas(df["inicio"])
@@ -392,18 +494,23 @@ def analizar_unidad(df: pd.DataFrame, corte: pd.Timestamp, cfg: ConfigSim,
     if not (dur > 0).any():
         raise ValueError("La selección no tiene duraciones de parada válidas.")
     tope = np.inf if cfg.percentil_parada >= 100 else np.percentile(dur[dur > 0], cfg.percentil_parada)
-    df = df[~(df["duracion_h"] > tope)]
+    df = df.assign(duracion_h=df["duracion_h"].mask(df["duracion_h"] > tope))      # la falla sigue contando; solo se ignora su duración
     inicio_obs = df["inicio"].min() if inicio_obs is None else min(inicio_obs, df["inicio"].min())
     n_lineas = df["Proceso"].nunique() if n_lineas is None else n_lineas
     observado = max((corte - inicio_obs) / pd.Timedelta(days=1), 1.0)
     dias_ref = min(DIAS_RITMO, observado) if cfg.base == "reciente" else observado
-    actual = indicadores(df, corte, dias_ref, n_lineas)
+    lineas = df["Proceso"].unique()
+    desde = [inicios[p] for p in lineas] if inicios and len(lineas) > 1 else None
+    actual = indicadores(df, corte, dias_ref, n_lineas, desde)
     anterior = None
     if observado >= 2 * DIAS_RITMO:
-        anterior = indicadores(df, corte - pd.Timedelta(days=DIAS_RITMO), DIAS_RITMO, n_lineas)
+        anterior = indicadores(df, corte - pd.Timedelta(days=DIAS_RITMO), DIAS_RITMO, n_lineas, desde)
     # Ritmo de fallas por día; con pocas fallas recientes se apoya en el historial completo (3 fallas de peso).
     tasa_total = len(df) / observado
     tasa = (actual["fallas"] + 3) / (dias_ref + 3 / tasa_total)
+    if desde and cfg.base == "completo":                     # cada línea con el tiempo que lleva registrando avisos
+        tasa = sum((df["Proceso"] == p).sum() / max((corte - i) / pd.Timedelta(days=1), 1.0) for p, i in zip(lineas, desde))
+        actual["mtbf_h"] = 24 / tasa
     recientes = df if cfg.base == "completo" else df[df["inicio"] > corte - pd.Timedelta(days=DIAS_PARADAS)]
     paradas = recientes["duracion_h"].dropna().clip(lower=0).to_numpy(dtype=float)
     if len(paradas) < 30 or not (paradas > 0).any():
@@ -465,20 +572,28 @@ def analizar_unidad(df: pd.DataFrame, corte: pd.Timestamp, cfg: ConfigSim,
         ajustes=ajustes, ajuste=ajuste, mensual=mensual,
         sim=ResultadoSim(meses[:-1], fallas, horas), config=cfg, mes_en_curso=mes_en_curso,
         actual=actual, anterior=anterior, n_lineas=n_lineas,
-        ult12=indicadores(df, corte, min(DIAS_RITMO, observado), n_lineas),
+        ult12=indicadores(df, corte, min(DIAS_RITMO, observado), n_lineas, desde),
     )
 
 
+def _con_un_ano(df: pd.DataFrame, fecha: pd.Timestamp, inicios: dict[str, pd.Timestamp] | None) -> pd.DataFrame:
+    """Sin las líneas que en `fecha` llevaban menos de un año con avisos: entonces no se habrían podido pronosticar."""
+    if not inicios or df["Proceso"].nunique() < 2:
+        return df
+    return df[df["Proceso"].isin([p for p, i in inicios.items() if (fecha - i).days >= 360])]
+
+
 def backtest(df: pd.DataFrame, corte: pd.Timestamp, cfg: ConfigSim, meses: int = 12,
-             inicio_obs: pd.Timestamp | None = None) -> pd.DataFrame:
+             inicio_obs: pd.Timestamp | None = None, inicios: dict[str, pd.Timestamp] | None = None) -> pd.DataFrame:
     """Pronostica los últimos `meses` completos usando solo la historia previa y los compara con lo real."""
+    df = _con_un_ano(df, corte - pd.Timedelta(days=30.5 * meses), inicios)
     real = serie_mensual(df, corte)
     real = real[~real["parcial"]].tail(meses)
     if len(real) < meses:
         raise ValueError("No hay suficientes meses completos para la validación retrospectiva.")
     inicio_prueba = real.index[0]
     a = analizar_unidad(df[df["inicio"] < inicio_prueba], inicio_prueba - pd.Timedelta(seconds=1),
-                        replace(cfg, horizonte=meses), inicio_obs)
+                        replace(cfg, horizonte=meses), inicio_obs, inicios=inicios)
     f = a.sim.fallas
     return pd.DataFrame({
         "real": real["fallas"].to_numpy(),
@@ -490,7 +605,7 @@ def backtest(df: pd.DataFrame, corte: pd.Timestamp, cfg: ConfigSim, meses: int =
 
 
 def validar_cortes(df: pd.DataFrame, corte: pd.Timestamp, cfg: ConfigSim, inicio_obs: pd.Timestamp | None = None,
-                   meses: int = 12, n_cortes: int = 10, paso: int = 3) -> pd.DataFrame:
+                   meses: int = 12, n_cortes: int = 10, paso: int = 3, inicios: dict[str, pd.Timestamp] | None = None) -> pd.DataFrame:
     """Repite el pronóstico a `meses` en varios momentos del pasado, viendo en cada uno solo los datos previos.
 
     Compara el total real con el rango P10–P90, con la media y con suponer que se repite el año anterior.
@@ -505,20 +620,21 @@ def validar_cortes(df: pd.DataFrame, corte: pd.Timestamp, cfg: ConfigSim, inicio
         if i < 0:
             break
         c = completos.index[i]
-        previo = df[df["inicio"] < c]
+        usado = _con_un_ano(df, c, inicios)
+        previo = usado[usado["inicio"] < c]
         if (c - inicio_obs).days < 360 or len(previo) < 12:
             break
         try:
-            a = analizar_unidad(previo, c - pd.Timedelta(seconds=1), cfg, inicio_obs)
+            a = analizar_unidad(previo, c - pd.Timedelta(seconds=1), cfg, inicio_obs, inicios=inicios)
         except ValueError:
             break
-        real = completos.iloc[i:i + meses]
+        real = usado[(usado["inicio"] >= c) & (usado["inicio"] < c + pd.DateOffset(months=meses))]
         antes = previo[previo["inicio"] >= c - pd.DateOffset(months=12)]
         f, h = a.sim.fallas.sum(1), a.sim.horas.sum(1)
         filas.append({
-            "corte": c, "fallas_real": int(real["fallas"].sum()), "fallas": f.mean(),
+            "corte": c, "fallas_real": len(real), "fallas": f.mean(),
             "fallas_lo": np.percentile(f, 10), "fallas_hi": np.percentile(f, 90), "fallas_igual": len(antes) * meses / 12,
-            "horas_real": float(real["horas"].sum()), "horas": h.mean(),
+            "horas_real": float(real["duracion_h"].clip(lower=0).sum()), "horas": h.mean(),
             "horas_lo": np.percentile(h, 10), "horas_hi": np.percentile(h, 90),
             "horas_igual": float(antes["duracion_h"].sum()) * meses / 12,
         })
@@ -561,8 +677,9 @@ def riesgo_equipos(df: pd.DataFrame, fecha_ref: pd.Timestamp, ventana_dias: int,
     `lista_completa=False` cuando se eligieron equipos concretos: entonces no se descuenta la parte de fallas que
     aportan equipos sin avisos previos.
     Fallas esperadas = tasa × ventana. Prob. falla = `prob_equipo`.
-    Horas esperadas = fallas esperadas × horas por falla del equipo, estabilizadas con la media de la línea
-    (equivalente a 10 fallas) para que una sola parada larga no domine el orden.
+    Horas esperadas = fallas esperadas × horas por falla del equipo. Las horas por falla dan más peso a lo
+    reciente (VIDA_MEDIA_PARADA) y se estabilizan con la media de la línea (equivalente a 10 fallas) para que una sola parada larga
+    no domine el orden. En 16 fechas pasadas ordenó mejor equipos y zonas que el promedio de todo el historial.
     """
     partes = []
     for proceso, u in df.groupby("Proceso", sort=False):
@@ -575,17 +692,19 @@ def riesgo_equipos(df: pd.DataFrame, fecha_ref: pd.Timestamp, ventana_dias: int,
         valida = np.isfinite(dur) & (dur <= (np.inf if tope_parada_h is None else tope_parada_h))
         suma = np.bincount(codigo, weights=np.where(valida, dur, 0), minlength=n)
         cuenta = np.bincount(codigo, weights=valida.astype(float), minlength=n)
-        media_linea = suma.sum() / max(cuenta.sum(), 1)
+        peso = np.where(valida, 0.5 ** (edad / VIDA_MEDIA_PARADA), 0)
+        suma_r = np.bincount(codigo, weights=peso * np.where(valida, dur, 0), minlength=n)
+        cuenta_r = np.bincount(codigo, weights=peso, minlength=n)
+        media_linea = suma_r.sum() / max(cuenta_r.sum(), 1e-9)
         esperadas = _tasa_equipos(edad, codigo, n, observado, lista_completa) * ventana_dias
-        por_falla = (suma + 10 * media_linea) / (cuenta + 10)
+        por_falla = (suma_r + 10 * media_linea) / (cuenta_r + 10)
         g = u.groupby("equipo")
         ultima = g["inicio"].max().reindex(nombres)
         fallas = np.bincount(codigo, minlength=n)
-        lapso = (ultima - g["inicio"].min().reindex(nombres)) / pd.Timedelta(days=1)
         partes.append(pd.DataFrame({
             "Equipo": np.asarray(nombres, dtype=object), "Proceso": proceso, "Fallas": fallas,
             "Fallas 12 m": np.bincount(codigo, weights=(edad <= 365).astype(float), minlength=n).astype(int),
-            "MTBF (d)": np.where(fallas > 1, lapso.to_numpy() / np.maximum(fallas - 1, 1), np.nan),
+            "MTBF (d)": np.where(fallas > 1, observado / fallas, np.nan),
             "MTTR (h)": suma / np.maximum(cuenta, 1),
             "Horas parada": np.bincount(codigo, weights=np.nan_to_num(dur), minlength=n),
             "Última falla": ultima.to_numpy(),
@@ -603,14 +722,20 @@ def riesgo_equipos(df: pd.DataFrame, fecha_ref: pd.Timestamp, ventana_dias: int,
 CUADRANTES = ("Más paradas y más horas", "Menos paradas, más horas", "Más paradas, menos horas", "Menos paradas y menos horas")
 
 
+SIN_COMPARACION = "Sin comparación"
+
+
 def cuadrantes(df: pd.DataFrame, corte: pd.Timestamp, por: str, dias: float | None = 365,
                referencia: pd.DataFrame | None = None) -> tuple[pd.DataFrame, float, float]:
     """Paradas y horas reales de cada causa, tipo de falla o equipo (`por`) y su cuadrante frente al promedio del grupo.
 
     Los promedios salen de `referencia` (la línea completa) para que filtrar unos pocos no cambie su cuadrante.
     Solo cuentan los que tienen al menos una parada en el período. `dias=None` usa todo el historial.
+    Los avisos a nombre de toda la línea no son un equipo: no se listan como tal, pero sí cuentan en su causa.
     Devuelve (tabla, promedio de paradas, promedio de horas).
     """
+    if por == "equipo":
+        df, referencia = con_equipo(df, "equipo"), None if referencia is None else con_equipo(referencia, "equipo")
     def agrupa(u: pd.DataFrame) -> pd.DataFrame:
         if dias is not None:
             u = u[(corte - u["inicio"]) <= pd.Timedelta(days=dias)]
@@ -627,10 +752,15 @@ def cuadrantes(df: pd.DataFrame, corte: pd.Timestamp, por: str, dias: float | No
     mas_p, mas_h = t["Paradas"] > mp, t["Horas"] > mh
     t["Horas por parada"] = t["Horas"] / t["Paradas"]
     e = u.groupby([por, "equipo"])["h"].agg(["size", "sum"]).reset_index() if por != "equipo" else u.groupby("equipo")["h"].agg(["size", "sum"]).reset_index()
-    e = e.sort_values(["sum", "size"], ascending=False)
+    if por != "equipo":
+        sin = e[e["equipo"] == SIN_EQUIPO].set_index(por)
+        t["Sin equipo"] = [(int(sin["size"].get(k, 0)), float(sin["sum"].get(k, 0))) for k in t["Nombre"]]        # (paradas, horas)
+    e = con_equipo(e, "equipo").sort_values(["sum", "size", "equipo"], ascending=[False, False, True])
     tres = {k: list(g[["equipo", "size", "sum"]].head(3).itertuples(index=False, name=None)) for k, g in e.groupby(por)}
-    t["Principales"] = t["Nombre"].map(tres)                                     # hasta 3 equipos: (nombre, paradas, horas)
+    t["Principales"] = [tres.get(k, []) for k in t["Nombre"]]                                     # hasta 3 equipos: (nombre, paradas, horas)
     t["Cuadrante"] = np.select([mas_p & mas_h, ~mas_p & mas_h, mas_p & ~mas_h], CUADRANTES[:3], CUADRANTES[3])
+    if len(ref) < 2:                                                             # un promedio de uno solo no compara nada
+        t["Cuadrante"] = SIN_COMPARACION
     return t.sort_values(["Horas", "Paradas"], ascending=False, ignore_index=True), mp, mh
 
 
@@ -674,7 +804,7 @@ def cargar_costos(fuente) -> tuple[pd.DataFrame, pd.DataFrame, int, pd.DataFrame
         raise ValueError(f"faltan las columnas {', '.join(faltan)}")
     limpio = lambda c: df[c].astype("string").str.strip().str.replace(r"\.0$", "", regex=True).replace("", pd.NA)
     t = pd.DataFrame({"equipo": limpio("Codigo_Equipo"), "aviso": limpio("Codigo_Aviso"), "ubicacion": pd.NA,
-                      "valor": pd.to_numeric(df["Importe moneda sociedad"], errors="coerce")})
+                      "valor": _numeros(df["Importe moneda sociedad"], miles=True)})
     if "Codigo_Ubicacion_tecnica" in df:
         t["ubicacion"] = limpio("Codigo_Ubicacion_tecnica")
     t["aviso"] = t["aviso"].fillna(pd.Series([f"fila {i}" for i in t.index], index=t.index))     # sin número: aviso propio
@@ -814,7 +944,7 @@ def validar_prioridades(df: pd.DataFrame, corte: pd.Timestamp, dias: int, inicio
         antes, luego = df[df["inicio"] <= c], df[(df["inicio"] > c) & (df["inicio"] <= c + pd.Timedelta(days=dias))]
         antes = antes[antes["Proceso"].isin([p for p, i in inicios.items() if (c - i).days >= 365])]
         luego = luego[luego["Proceso"].isin(antes["Proceso"].unique())]
-        if len(antes) < 20 or luego.empty:
+        if len(antes) < 20:
             continue
         t = prioridades(antes, c, dias, inicios, generales, criticos, lista_completa)
         if t.empty:
@@ -829,7 +959,7 @@ def validar_prioridades(df: pd.DataFrame, corte: pd.Timestamp, dias: int, inicio
     tot = t.drop_duplicates("corte")[["total_f", "total_h"]].sum()
     g = t.groupby("nivel").agg(zonas=("fallas", "size"), fallaron=("fallas", lambda x: (x > 0).mean()), f=("fallas", "sum"), h=("horas", "sum"))
     g = g.reindex([1, 2, 3])
-    return pd.DataFrame({"Zonas": g["zonas"].fillna(0) / len(filas), "Fallaron": g["fallaron"], "Fallas": g["f"].fillna(0) / tot["total_f"],
+    return pd.DataFrame({"Zonas": g["zonas"].fillna(0) / len(filas), "Fallaron": g["fallaron"], "Fallas": g["f"].fillna(0) / max(tot["total_f"], 1),
                          "Horas": g["h"].fillna(0) / max(tot["total_h"], 1e-9), "Fechas": len(filas)})
 
 
@@ -993,16 +1123,16 @@ def cambios_equipos(df: pd.DataFrame, corte: pd.Timestamp, meses: int = 12, mini
     prueba binomial exacta (dos períodos iguales) y se corrige por revisar muchos equipos a la vez (Benjamini-Hochberg).
     """
     medio, inicio = corte - pd.DateOffset(months=meses), corte - pd.DateOffset(months=2 * meses)
-    u = df[df["inicio"] > inicio]
+    u = con_equipo(df[df["inicio"] > inicio], "equipo")
     if u.empty or (inicio_obs is not None and inicio_obs > inicio + pd.Timedelta(days=20)):
         return pd.DataFrame()
     reciente = u["inicio"] > medio
     t = pd.DataFrame({
-        "Antes": u[~reciente].groupby("equipo").size(), "Ahora": u[reciente].groupby("equipo").size(),
-        "d0": u[~reciente].groupby("equipo")["inicio"].agg(lambda x: x.dt.normalize().nunique()),
-        "d1": u[reciente].groupby("equipo")["inicio"].agg(lambda x: x.dt.normalize().nunique()),
-        "Horas antes": u[~reciente].groupby("equipo")["duracion_h"].sum(),
-        "Horas ahora": u[reciente].groupby("equipo")["duracion_h"].sum(),
+        "Antes": u[~reciente].groupby(["Proceso", "equipo"]).size(), "Ahora": u[reciente].groupby(["Proceso", "equipo"]).size(),
+        "d0": u[~reciente].groupby(["Proceso", "equipo"])["inicio"].agg(lambda x: x.dt.normalize().nunique()),
+        "d1": u[reciente].groupby(["Proceso", "equipo"])["inicio"].agg(lambda x: x.dt.normalize().nunique()),
+        "Horas antes": u[~reciente].groupby(["Proceso", "equipo"])["duracion_h"].sum(),
+        "Horas ahora": u[reciente].groupby(["Proceso", "equipo"])["duracion_h"].sum(),
     }).fillna(0)
     t = t[t["d0"] + t["d1"] >= minimo]
     if t.empty:
@@ -1015,7 +1145,7 @@ def cambios_equipos(df: pd.DataFrame, corte: pd.Timestamp, meses: int = 12, mini
     t["Cambio"] = t["Ahora"] - t["Antes"]
     t["Señal"] = np.where(q < 0.10, "Clara", np.where(p < 0.10, "Por confirmar", "Variación normal"))
     t[["Antes", "Ahora", "Cambio"]] = t[["Antes", "Ahora", "Cambio"]].astype(int)
-    t.index.name = "Equipo"
+    t.index.names = ["Proceso", "Equipo"]
     return t.drop(columns=["d0", "d1"]).reset_index().sort_values("Cambio", ascending=False, ignore_index=True)
 
 

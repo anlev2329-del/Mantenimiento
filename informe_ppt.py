@@ -568,7 +568,7 @@ def _tabla(s, x, y, w, cab, filas, anchos, pt=13, alto_fila=.36, total=False, iz
 
 
 def _equipos(d: _Deck) -> None:
-    c, rq, v = d.c, d.c["rq"], d.c["ventana"]
+    c, rq, v = d.c, nv.con_equipo(d.c["rq"]), d.c["ventana"]
     if rq.empty:
         return
     top = rq.nlargest(10, "Horas esperadas")
@@ -638,7 +638,7 @@ def _causas(d: _Deck) -> None:
     g0 = u.groupby("causa").agg(n=("inicio", "size"), h=("duracion_h", "sum")).sort_values("n", ascending=False)
     lider = g0.index[0]
     mas_h = g0["h"].idxmax()
-    tit = f"El tipo de falla más frecuente: {nv.tipo(lider).lower()}, con el {pct(g0['n'].iloc[0] / len(u))} de los avisos"
+    tit = f"El tipo de falla más frecuente desde {nv.mes(c['an'].desde)}: {nv.tipo(lider).lower()} ({pct(g0['n'].iloc[0] / len(u))})"
     s = d.hoja(tit, f"Tipos de falla, síntomas y causas raíz registrados en SAP desde {nv.mes(c['an'].desde)}", c["lectura_causas"])
     _tarjeta(s, X0, Y_CUERPO, 4.55, H_CUERPO, nombre="Fondo del gráfico")
     g = _grafico(s, XL_CHART_TYPE.DOUGHNUT, [nv.tipo(k) for k in g0.index], [("Fallas", g0["n"])], X0 + .1, Y_CUERPO + .25, 4.35, H_CUERPO - .5,

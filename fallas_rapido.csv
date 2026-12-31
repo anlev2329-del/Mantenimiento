@@ -1,4 +1,4 @@
-a2abcae8613cb7a13550d0a8b90c4eb7955ffd8266669bd00bcede7f5bad1234
+4ec8d5223c89242e8a05162f34ef2f4c0834cc453fb20fe1c6f92615cbb1f0b3
 Proceso,Año,Codigo_Activo,Ubicacion_tecnica,Equipo,Codigo_Aviso,Aviso_Descripcion,Fecha_Inicio_averia,Hora_Inicio_averia,Fecha_Fin_averia,Hora_Fin_averia,Duracion_de_parada (Horas),Grupo_catalogo_causa,Sintoma_averia,Descripcion_causa
 LGC01,2021.0,10001973,Enjuague post lavados,TANQUE DE ENJUAGUE LGC1,10685891.0,LGC1 Fuga en Tubería Bba d Enjuague # 2.,2021-05-03,09:35:00,2021-05-03,15:43:00,6.13333333333333,CAUSAS MECÁNICAS ACESCO,FUGA,FUGA
 LGC01,2021.0,10002015,,BRIDA DESENROLLADORES LGC1,10658105.0,LGC1 Rectifica y cambio d rodillo brida1,2021-01-02,07:00:00,2021-01-02,,17.0,CAUSAS MECÁNICAS ACESCO,SUCIO/A,DEFORMACIÓN

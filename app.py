@@ -4,8 +4,10 @@ Ejecutar:  streamlit run app.py
 """
 from __future__ import annotations
 
+import hashlib
 import html
 import importlib
+import inspect
 from functools import partial
 import io
 import os
@@ -323,6 +325,10 @@ def estilo(fig: go.Figure, alto: int = 400, titulo: str | None = None, sub: str 
     return fig
 
 
+# Un selector de una sola opción no debe quedar sin ninguna al tocar la que ya está elegida.
+UNO = {"required": True} if "required" in inspect.signature(st.segmented_control).parameters else {}
+
+
 def barras_h(fig: go.Figure) -> go.Figure:
     """Barras horizontales con su valor al final: sin ejes ni rejilla que compitan con la cifra."""
     fig.update_xaxes(visible=False)
@@ -474,10 +480,26 @@ def _desde_matriz() -> None:
 
 # ── Datos y cálculo (con caché) ────────────────────────────────────────────
 
+def zonas_generales() -> set[str]:
+    return mf.zonas_generales(pd.read_csv(Path(__file__).with_name("ubicaciones_abc.csv"), dtype=str))
+
+
 @st.cache_data(show_spinner="Leyendo el archivo de fallas…")
-def cargar(contenido: bytes) -> pd.DataFrame:
-    rapido = mf.cargar_fallas_rapido(contenido, Path(__file__).with_name("fallas_rapido.csv"))
-    return mf.cargar_fallas(io.BytesIO(contenido)) if rapido is None else rapido
+def cargar(contenido: bytes) -> tuple[pd.DataFrame, dict]:
+    """Los avisos y el conteo de lo que no se pudo leer."""
+    df = mf.cargar_fallas_rapido(contenido, Path(__file__).with_name("fallas_rapido.csv"))
+    df = mf.cargar_fallas(io.BytesIO(contenido)) if df is None else df
+    carga = df.attrs.pop("carga")
+    return mf.marcar_sin_equipo(df, zonas_generales()), carga
+
+
+def sin_formulas(libro) -> None:
+    """Un texto de SAP que empiece por «=» debe quedar como texto, no ejecutarse como fórmula al abrir el Excel."""
+    for hoja in libro.worksheets:
+        for fila in hoja.iter_rows():
+            for c in fila:
+                if c.data_type == "f":
+                    c.data_type = "s"
 
 
 def _informe(tipo: str) -> bytes:
@@ -506,7 +528,7 @@ def clases_abc(df: pd.DataFrame, corte: pd.Timestamp, costos: tuple | None) -> p
 
 @st.cache_data(show_spinner="Ordenando las zonas por prioridad…", max_entries=48)
 def priorizar(df: pd.DataFrame, corte: pd.Timestamp, dias: int, inicios: dict, criticos: frozenset, completa: bool) -> tuple[pd.DataFrame, pd.DataFrame, float]:
-    generales = mf.zonas_generales(pd.read_csv(Path(__file__).with_name("ubicaciones_abc.csv"), dtype=str))
+    generales = zonas_generales()
     u = df[(corte - df["inicio"]) <= pd.Timedelta(days=365)]
     sin_zona = float(u["zona"].map(lambda z: mf._nombre_ubicacion(z) in generales).mean()) if len(u) else 0.0
     return (mf.prioridades(df, corte, dias, inicios, generales, criticos, completa),
@@ -515,7 +537,7 @@ def priorizar(df: pd.DataFrame, corte: pd.Timestamp, dias: int, inicios: dict, c
 
 @st.cache_data(show_spinner="Calculando las fallas probables…", max_entries=48)
 def probables(df: pd.DataFrame, corte: pd.Timestamp, dias: int, inicios: dict, completa: bool) -> tuple[pd.DataFrame, dict, float]:
-    generales = mf.zonas_generales(pd.read_csv(Path(__file__).with_name("ubicaciones_abc.csv"), dtype=str))
+    generales = zonas_generales()
     u = df[(corte - df["inicio"]) <= pd.Timedelta(days=365)]
     sin_zona = 1 - float(mf.con_zona(u, generales).mean()) if len(u) else 0.0
     t = mf.fallas_probables(df, corte, inicios, generales, completa)
@@ -523,18 +545,18 @@ def probables(df: pd.DataFrame, corte: pd.Timestamp, dias: int, inicios: dict, c
 
 
 @st.cache_data(show_spinner="Simulando miles de escenarios posibles…", max_entries=64)
-def analizar(df: pd.DataFrame, corte: pd.Timestamp, cfg: dict, inicio_obs: pd.Timestamp, n_lineas: int) -> mf.Analisis:
-    return mf.analizar_unidad(df, corte, mf.ConfigSim(**cfg), inicio_obs, n_lineas)
+def analizar(df: pd.DataFrame, corte: pd.Timestamp, cfg: dict, inicio_obs: pd.Timestamp, n_lineas: int, inicios: dict) -> mf.Analisis:
+    return mf.analizar_unidad(df, corte, mf.ConfigSim(**cfg), inicio_obs, n_lineas, inicios)
 
 
 @st.cache_data(show_spinner="Repitiendo el pronóstico en fechas pasadas…", max_entries=32)
-def validar(df: pd.DataFrame, corte: pd.Timestamp, cfg: dict, inicio_obs: pd.Timestamp) -> pd.DataFrame:
-    return mf.validar_cortes(df, corte, mf.ConfigSim(**cfg), inicio_obs)
+def validar(df: pd.DataFrame, corte: pd.Timestamp, cfg: dict, inicio_obs: pd.Timestamp, inicios: dict) -> pd.DataFrame:
+    return mf.validar_cortes(df, corte, mf.ConfigSim(**cfg), inicio_obs, inicios=inicios)
 
 
 @st.cache_data(show_spinner="Comparando el último año con su pronóstico…", max_entries=32)
-def validar_mensual(df: pd.DataFrame, corte: pd.Timestamp, cfg: dict, inicio_obs: pd.Timestamp) -> pd.DataFrame:
-    return mf.backtest(df, corte, mf.ConfigSim(**cfg), inicio_obs=inicio_obs)
+def validar_mensual(df: pd.DataFrame, corte: pd.Timestamp, cfg: dict, inicio_obs: pd.Timestamp, inicios: dict) -> pd.DataFrame:
+    return mf.backtest(df, corte, mf.ConfigSim(**cfg), inicio_obs=inicio_obs, inicios=inicios)
 
 
 @st.cache_data(show_spinner="Calculando el riesgo de cada equipo…", max_entries=32)
@@ -604,13 +626,26 @@ with caja_datos:
         st.stop()
 
 try:
-    datos = cargar(contenido)
+    datos, carga = cargar(contenido)
 except ValueError as e:
-    st.error(f"No se pudo leer el archivo: {e}")
+    if "Excel file format" not in str(e):
+        st.error(f"No se pudo usar el archivo: {e}.")
+    else:
+        st.error("El archivo no se pudo abrir como libro de Excel. Ábralo en Excel, guárdelo de nuevo como .xlsx y cárguelo otra vez.")
     st.stop()
+except Exception:                                   # dañado, con contraseña o que no es un .xlsx
+    st.error("El archivo no se pudo abrir. Revise que sea un .xlsx sin contraseña; si lo es, ábralo en Excel, guárdelo de nuevo y cárguelo otra vez.")
+    st.stop()
+HUELLA = hashlib.sha256(contenido).hexdigest()[:16]          # identifica el archivo: metas e informes de uno no pasan a otro
 
 CORTE = datos["inicio"].max()
 procesos = sorted(datos["Proceso"].unique())
+if carga["sin_fecha"] or carga["futuras"] or carga["sin_duracion"] or carga["negativas"]:
+    st.warning("Revise el archivo cargado:"
+               + (f"\n- {num(carga['sin_fecha'])} de {num(carga['filas'])} filas no tienen una fecha legible y no se usan." if carga["sin_fecha"] else "")
+               + (f"\n- Con fecha futura, no se usan: {', '.join(carga['futuras'][:5])}{' y otras' if len(carga['futuras']) > 5 else ''}." if carga["futuras"] else "")
+               + (f"\n- {num(carga['sin_duracion'])} con una duración que no es un número: cuentan como falla, sin horas." if carga["sin_duracion"] else "")
+               + (f"\n- {num(carga['negativas'])} con duración negativa: cuentan como falla, con 0 horas." if carga["negativas"] else ""))
 costos_abc = None
 with caja_datos:
     st.caption(f"Usando {num(len(datos))} avisos registrados entre {datos['inicio'].min():%d/%m/%Y} y {CORTE:%d/%m/%Y}.")
@@ -620,6 +655,7 @@ with caja_datos:
     if sub_costos is not None:
         try:
             costos_abc = leer_costos(sub_costos.getvalue())
+            HUELLA += hashlib.sha256(sub_costos.getvalue()).hexdigest()[:16]
             st.caption(f"Usando los costos de {num(costos_abc[2])} avisos del archivo cargado.")
         except Exception as e:                      # un archivo de costos ilegible no debe detener el pronóstico
             st.error(f"No se pudo leer el archivo de costos: {e}. Se siguen usando los de la matriz.")
@@ -634,7 +670,7 @@ if st.session_state.get("proceso") not in OPCIONES_PROC:
     st.session_state["proceso"] = st.session_state["_proceso_ok"]
 with st.container(key="selector"):
     proceso = st.segmented_control(
-        "Línea o proceso", OPCIONES_PROC, key="proceso", on_change=_cambio_proceso,
+        "Línea o proceso", OPCIONES_PROC, key="proceso", **UNO, on_change=_cambio_proceso,
         format_func=lambda p: "Planta completa" if p == PLANTA else p)
 proceso = proceso or st.session_state["_proceso_ok"]
 st.session_state["_proceso_ok"] = proceso
@@ -664,7 +700,7 @@ with caja_avanzado:
         "Cuánto puede cambiar el ritmo", key="incertidumbre", options=[0.0, 0.15, 0.30, 0.45],
         format_func={0.0: "Nada", 0.15: "Poco (±15 %)", 0.30: "Medio (±30 %)", 0.45: "Mucho (±45 %)"}.get,
         help="El ritmo de un año no se repite exacto al siguiente. Con ±30 %, el rango de 80 % contuvo el total real en "
-             "cerca de 8 de cada 10 pruebas; sin esta variación, solo en 4 de cada 10.")
+             "cerca de 8 de cada 10 pruebas; sin esta variación, en unas 6 de cada 10 por línea y en ninguna para la planta completa.")
     metodo = st.radio("Método de simulación", key="metodo", options=list(mf.METODOS), format_func=mf.METODOS.get,
                       help="Los tres suelen dar resultados parecidos; ver «Informe y método».")
     distribucion = st.selectbox("Distribución del tiempo entre fallas", key="distribucion",
@@ -718,7 +754,7 @@ inicio_obs = min(INICIOS.values()) if proceso == PLANTA else INICIOS[proceso]
 n_lineas = max(unidad["Proceso"].nunique(), 1)
 
 try:
-    an = analizar(unidad, CORTE, cfg, inicio_obs, n_lineas)
+    an = analizar(unidad, CORTE, cfg, inicio_obs, n_lineas, INICIOS)
 except ValueError as e:
     st.error(str(e))
     st.stop()
@@ -1051,19 +1087,21 @@ def _codigo(eq: str) -> str:
 @st.dialog("Ficha del equipo", width="large")
 def ficha_equipo(eq: str) -> None:
     fila = rq[rq["Equipo"] == eq]
-    hist_eq = unidad[unidad["equipo"] == eq].sort_values("inicio")
-    if fila.empty or hist_eq.empty:
+    if fila.empty:
         st.info("No hay avisos de este equipo con los filtros actuales.")
         return
     f = fila.iloc[0]
+    hist_eq = unidad[(unidad["equipo"] == eq) & (unidad["Proceso"] == f["Proceso"])].sort_values("inicio")
     st.markdown(f"<div class='sec' style='margin-top:0'><div class='sec-t'>{html.escape(nv.equipo(eq))}</div>"
-                f"<div class='sec-s'>{html.escape(eq)} · Causa principal: {nv.tipo(f['Causa principal']).lower()} · {num(f['Fallas 12 m'])} fallas en los últimos 12 meses</div></div>",
+                f"<div class='sec-s'>{html.escape(eq.replace(" [No]", ""))} · {f['Proceso']} · Tipo de falla principal: {nv.tipo(f['Causa principal']).lower()} · {num(f['Fallas 12 m'])} fallas en los últimos 12 meses</div></div>",
                 unsafe_allow_html=True)
+    if len(fila) > 1:
+        st.caption(f"También tiene avisos en {', '.join(fila['Proceso'].iloc[1:])}. Elija esa línea arriba para verlos.")
     with st.container(key="kpis_ficha"):
         c = st.columns(4)
     c[0].metric(f"Prob. de fallar en {ventana} días", pct(f["Prob. falla"]), border=True)
     c[1].metric("Fallas en el historial", num(f["Fallas"]), border=True)
-    c[2].metric("Falla cada", _f(f["MTBF (d)"], 1, " días"), border=True)
+    c[2].metric("Una falla cada", _f(f["MTBF (d)"], 1, " días"), border=True)
     c[3].metric("Cada falla detiene", _f(f["MTTR (h)"], 1, " h"), border=True)
     st.markdown(
         f"Falló **{num(len(hist_eq))} veces** desde {nv.mes(hist_eq['inicio'].iloc[0])}; la última fue el "
@@ -1102,7 +1140,7 @@ def ficha_equipo(eq: str) -> None:
         ult[col] = ult[col].map(nv.tipo)
     st.dataframe(ult, hide_index=True, width="stretch", height=min(36 * (len(ult) + 1) + 2, 330), column_config={
         "Fecha": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm"),
-        "Horas": st.column_config.NumberColumn(format="%.1f")})
+        "Horas": st.column_config.NumberColumn(format="localized")})
     st.caption(f"{num(len(ult))} aviso{'s' if len(ult) != 1 else ''} del equipo, del más reciente al más antiguo.")
 
 
@@ -1122,19 +1160,21 @@ def _codigo_equipo(nombre: str) -> str:
 
 
 def _rotulos(px: np.ndarray, py: np.ndarray, nombres: list[str], radio: float, letra: float, ancho: float, alto: float,
-             tope: int, orden: np.ndarray, raya_x: float, raya_y: float, segundas: list[list[str]] | None = None) -> list[tuple[int, str, str]]:
+             tope: int, orden: np.ndarray, raya_x: float, raya_y: float, segundas: list[list[str]] | None = None,
+             reservado: tuple = ()) -> list[tuple[int, str, str, float]]:
     """Elige qué puntos llevan nombre y a qué lado, sin que un texto pise otro texto, otro punto ni las líneas de promedio.
 
     Coordenadas en píxeles; `orden` son los puntos candidatos, del más al menos importante. `segundas`: opciones de segundo
-    renglón, de la más larga a la más corta; se omite si ninguna cabe. Devuelve (punto, lado, segundo renglón).
+    renglón, de la más larga a la más corta; se omite si ninguna cabe. `reservado`: cajas ya escritas. Devuelve (punto, lado, segundo
+    renglón, corrimiento horizontal en píxeles para no salirse del gráfico).
     """
-    ocupado: list[tuple[float, float, float, float]] = []
+    ocupado: list[tuple[float, float, float, float]] = list(reservado)
     salida = []
     for i in orden:
         for seg, lado in ((c, l_) for c in [*dict.fromkeys(filter(None, segundas[i] if segundas else [])), ""] for l_ in ("derecha", "izquierda", "arriba", "abajo")):
             w = max(len(nombres[i]), .9 * len(seg)) * letra * .57 + 4
             h = letra * (2.75 if seg else 1.35)
-            x0 = {"derecha": px[i] + radio + 3, "izquierda": px[i] - radio - 3 - w}.get(lado, px[i] - w / 2)
+            x0 = {"derecha": px[i] + radio + 3, "izquierda": px[i] - radio - 3 - w}.get(lado, min(max(px[i] - w / 2, 2), ancho - 2 - w))
             y0 = {"arriba": py[i] + radio + 2, "abajo": py[i] - radio - 2 - h}.get(lado, py[i] - h / 2)
             caja = (x0, y0, x0 + w, y0 + h)
             if x0 < 2 or caja[2] > ancho - 2 or y0 < 2 or caja[3] > alto - 2:
@@ -1148,7 +1188,7 @@ def _rotulos(px: np.ndarray, py: np.ndarray, nombres: list[str], radio: float, l
             if dentro.any():
                 continue
             ocupado.append(caja)
-            salida.append((i, lado, seg))
+            salida.append((i, lado, seg, x0 + w / 2 - px[i] if lado in ("arriba", "abajo") else 0))
             break
         if len(salida) >= tope:
             break
@@ -1212,14 +1252,22 @@ def grafico_cuadrantes(t: pd.DataFrame, mp: float, mh: float, titulo: str, sub: 
                     break
             puestos.append((d, ly[k]))
             x[k] = v + d
+    def linea(e: str, n: int, h: float) -> str:
+        c = _codigo_equipo(e)
+        return f"<br>  {_corto(nv.equipo(e), 40)}{f' [{c}]' if c else ''}: {f'{num(h, 1)} h' if h > 0 else 'sin horas registradas'}, {num(n)} parada{'s' if n != 1 else ''}"
+
     if por == "equipo":
         detalle = [_codigo_equipo(n) or "Sin código en SAP" for n in t["Nombre"]]
         segundas = [[_codigo_equipo(n)] for n in t["Nombre"]]
     else:
-        detalle = ["Equipos con más horas:" + "".join(f"<br>  {_corto(nv.equipo(e), 40)}{f' [{_codigo_equipo(e)}]' if _codigo_equipo(e) else ''}: {num(h, 1)} h, {num(n)} parada{'s' if n != 1 else ''}"
-                                                       for e, n, h in p) for p in t["Principales"]]
+        detalle = [("Equipos con más horas:" + "".join(linea(*x) for x in p) if p else "")
+                   + (("<br>" if p else "") + "Sin equipo identificado en el aviso:" + linea("Toda la línea", *s) if s[0] else "")
+                   for p, s in zip(t["Principales"], t["Sin equipo"])]
         segundas = []
         for p in t["Principales"]:
+            if not p or p[0][2] <= 0:                                           # sin equipo o sin horas: no hay «el de más horas»
+                segundas.append([])
+                continue
             n_, c_ = nv.equipo(p[0][0]), _codigo_equipo(p[0][0])
             c_ = c_ if len(c_) <= 10 else ""                                    # las rutas largas de SAP solo salen al pasar el cursor y en la tabla
             segundas.append([f"{_corto(n_, k)} {c_}".strip() for k in (30, 18)] + [c_ or _corto(n_, 12)])
@@ -1242,21 +1290,30 @@ def grafico_cuadrantes(t: pd.DataFrame, mp: float, mh: float, titulo: str, sub: 
                            showarrow=False, font=dict(color="#556b82", size=9.5 if MOVIL else 12))
     fig.add_annotation(xref="x", yref="paper", x=cx, y=1, yanchor="bottom", text=f"Promedio: {nv.promedio(mp)}", showarrow=False,
                        font=dict(color="#556b82", size=9.5 if MOVIL else 11.5))
-    fig.add_annotation(xref="paper", yref="y", x=1, y=cy, xanchor="right", yanchor="bottom", text=f"Promedio: {nv.promedio(mh)} h",
+    en_px = (x - x0) / (x1 - x0) * ancho_px, (ly - y0) / (y1 - y0) * alto_px
+    rx, ry, lt = (cx - x0) / (x1 - x0) * ancho_px, (cy - y0) / (y1 - y0) * alto_px, 9.5 if MOVIL else 12
+    # El rótulo del promedio de horas va en el primer extremo de la línea que no tenga puntos.
+    def libre_(der: bool, sobre: bool) -> bool:
+        cerca_x = en_px[0] > ancho_px - 9 * lt - radio if der else en_px[0] < 9 * lt + radio
+        return not (cerca_x & (en_px[1] > ry - radio - (0 if sobre else 1.5 * lt)) & (en_px[1] < ry + radio + (1.5 * lt if sobre else 0))).any()
+    derecha, encima = next((o for o in ((True, True), (False, True), (True, False), (False, False)) if libre_(*o)), (True, True))
+    fig.add_annotation(xref="paper", yref="y", x=int(derecha), y=cy, xanchor="right" if derecha else "left", yanchor="bottom" if encima else "top", text=f"Promedio: {nv.promedio(mh)} h",
                        showarrow=False, font=dict(color="#556b82", size=9.5 if MOVIL else 11.5))
     cortos = [n if len(n) <= (20 if MOVIL else 34) else n[:19 if MOVIL else 33].rstrip() + "…" for n in t["Nombre"].map(rotulo)]
-    en_px = (x - x0) / (x1 - x0) * ancho_px, (ly - y0) / (y1 - y0) * alto_px
     # Se nombran los puntos por encima de algún promedio; los demás solo si son pocos en total.
     rango = t["Cuadrante"].map({q: k for k, q in enumerate(mf.CUADRANTES)}).to_numpy()
     orden = np.lexsort((-ly, rango))
     orden = orden if len(t) <= 12 else orden[rango[orden] < 3]
-    for i, lado, seg in _rotulos(*en_px, cortos, radio, letra, ancho_px, alto_px - (30 if MOVIL else 22), 6 if MOVIL else 16, orden,
-                            (cx - x0) / (x1 - x0) * ancho_px, (cy - y0) / (y1 - y0) * alto_px, None if MOVIL else segundas):
+    esquina = lt * (13 if MOVIL else 17)
+    x_prom = ancho_px - lt * 9 if derecha else 0
+    reservado = ((x_prom, ry if encima else ry - 1.5 * lt, x_prom + lt * 9, ry + 1.5 * lt if encima else ry), (0, 0, esquina, lt * (2.8 if MOVIL else 1.6)), (ancho_px - esquina, 0, ancho_px, lt * (2.8 if MOVIL else 1.6)))
+    for i, lado, seg, dx in _rotulos(*en_px, cortos, radio, letra, ancho_px, alto_px - (30 if MOVIL else 22), 6 if MOVIL else 16, orden,
+                                 rx, ry, None if MOVIL else segundas, reservado):
         fig.add_annotation(x=x[i], y=ly[i], text=cortos[i] + (f"<br><span style='font-size:{.9 * letra:.1f}px;color:#556b82'>{seg}</span>" if seg else ""), showarrow=False,
                            align={"derecha": "left", "izquierda": "right"}.get(lado, "center"), font=dict(color=NAVY, size=letra),
                            xanchor={"derecha": "left", "izquierda": "right"}.get(lado, "center"),
                            yanchor={"arriba": "bottom", "abajo": "top"}.get(lado, "middle"),
-                           xshift={"derecha": radio, "izquierda": -radio}.get(lado, 0), yshift={"arriba": radio, "abajo": -radio}.get(lado, 0))
+                           xshift={"derecha": radio, "izquierda": -radio}.get(lado, dx), yshift={"arriba": radio, "abajo": -radio}.get(lado, 0))
     marcas = [v for v in ((1, 2, 3, 4, 5, 6, 8, 10) if t['Paradas'].max() <= 10 else (1, 2, 3, 5, 10, 20, 50, 100, 200, 500)) if x0 <= np.log10(v) <= x1]
     marcas_y = [v for v in (.1, .2, .5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000) if y0 <= np.log10(v) <= y1]
     if len(marcas_y) > 8:
@@ -1282,9 +1339,9 @@ def cuadrantes_linea() -> None:
     """Paradas, horas y cuadrante de cada causa (o tipo de falla, o equipo) de la línea elegida, con los filtros de la barra lateral."""
     seccion(f"{proceso}: causas, paradas y horas", "Datos reales de los avisos de SAP, con los filtros elegidos en la barra lateral")
     a, b = st.columns([1, 1.6])
-    por = a.segmented_control("Ver por", list(VISTAS_CUAD), key=inicial("por_cuad", "detalle_causa"),
+    por = a.segmented_control("Ver por", list(VISTAS_CUAD), key=inicial("por_cuad", "detalle_causa"), **UNO,
                               format_func=lambda c: VISTAS_CUAD[c][0]) or "detalle_causa"
-    per = b.segmented_control("Período", ["12m", "todo"], key=inicial("per_cuad", "12m"),
+    per = b.segmented_control("Período", ["12m", "todo"], key=inicial("per_cuad", "12m"), **UNO,
                               format_func={"12m": "Últimos 12 meses", "todo": "Todo el historial"}.get) or "12m"
     opcion, grupo, rotulo = VISTAS_CUAD[por]
     uno, varios, articulo = grupo
@@ -1295,9 +1352,23 @@ def cuadrantes_linea() -> None:
         return
     referencia = ("los equipos elegidos" if equipos and por != "equipo" else
                   "la línea con los tipos de falla elegidos" if causas and por == "equipo" else "toda la línea")
+    aparte = ""
+    if por == "equipo":
+        x = unidad[unidad["equipo"] == mf.SIN_EQUIPO]
+        x = x[(CORTE - x["inicio"]) <= pd.Timedelta(days=365)] if dias else x
+        if len(x):
+            aparte = f" Aparte hay {num(len(x))} parada{'s' if len(x) != 1 else ''} ({num(x['duracion_h'].clip(lower=0).sum(), 1)} h) a nombre de toda la línea, sin equipo identificado."
     conclusion("info", nv.lectura_cuadrantes(
         t, mp, mh, proceso if not (causas or equipos) else f"la selección de {proceso}",
-        "En los últimos 12 meses" if per == "12m" else f"Desde {nv.mes(inicio_obs)}", mf.CUADRANTES[0], grupo, rotulo, referencia))
+        "En los últimos 12 meses" if per == "12m" else f"Desde {nv.mes(inicio_obs)}", mf.CUADRANTES[0], grupo, rotulo, referencia) + aparte)
+    comparable = t["Cuadrante"].iat[0] != mf.SIN_COMPARACION
+    if comparable:
+        _dibujar_cuadrantes(t, mp, mh, por)
+    _tabla_cuadrantes(t, mp, mh, por, referencia, comparable)
+
+
+def _dibujar_cuadrantes(t: pd.DataFrame, mp: float, mh: float, por: str) -> None:
+    (uno, varios, articulo), rotulo = VISTAS_CUAD[por][1:]
     tot_p, tot_hr = t["Paradas"].sum(), max(t["Horas"].sum(), 1e-9)
     tarjetas = ""
     for q in mf.CUADRANTES:
@@ -1311,35 +1382,54 @@ def cuadrantes_linea() -> None:
     un = "una" if articulo == "Las" else "un"
     grafico(grafico_cuadrantes(t, mp, mh, f"Frecuencia y horas de parada por {uno}",
                                f"Cada punto es {un} {uno}. Más a la derecha, más paradas; más arriba, más horas"
-                               + ("" if MOVIL else ". Bajo el nombre, su código" if por == "equipo" else ". Bajo el nombre, el equipo con más horas o su código"), rotulo, por),
+                               + ("" if MOVIL else ". Bajo el nombre, su código" if por == "equipo" else ". Bajo el nombre, el equipo con más horas o su código; los que no caben aparecen al pasar el cursor"), rotulo, por),
             key=f"cuadrante_{por}", on_select=partial(_desde_cuadrante, por), selection_mode="points")
 
-    ver = st.pills("Cuadrante", mf.CUADRANTES, key=inicial("ver_cuad", None), label_visibility="collapsed")
+
+def _principal(p: list, horas: float) -> str:
+    """El equipo con más horas de una causa: código, horas y su parte del total."""
+    if not p:
+        return "Sin equipo identificado"
+    e, n, h = p[0]
+    c = _codigo_equipo(e)
+    return f"{nv.equipo(e)} · " + (f"{num(h, 1)} h ({pct(h / horas)})" if h > 0 else "sin horas registradas") + (f" · {c}" if c else "")
+
+
+def _tabla_cuadrantes(t: pd.DataFrame, mp: float, mh: float, por: str, referencia: str, comparable: bool) -> None:
+    opcion, (uno, varios, articulo), rotulo = VISTAS_CUAD[por]
+    ver = st.pills("Cuadrante", mf.CUADRANTES, key=inicial("ver_cuad", None), label_visibility="collapsed") if comparable else None
     v = t[t["Cuadrante"] == ver] if ver else t
     st.session_state["_cuad_tabla"] = v["Nombre"].tolist()
-    v = v.assign(Nombre=v["Nombre"].map(nv.legible if por == "equipo" and not MOVIL else rotulo), Tipo=v["Tipo"].map(nv.tipo),
-                 Principal=[nv.legible(p[0][0]) for p in v["Principales"]])
-    v = v[["Nombre", "Paradas", "Horas", "Horas por parada", *(["Principal"] if por != "equipo" else []), "Cuadrante",
-           *(["Tipo"] if por != "causa" else []), *(["Equipos"] if por != "equipo" else []), "Última parada"]].round(1)
+    if por == "equipo":
+        v = v.assign(Principal=[_codigo_equipo(e) or "Sin código" for e in v["Nombre"]])
+    else:
+        v = v.assign(Principal=[_principal(p, h) for p, h in zip(v["Principales"], v["Horas"])])
+    v = v.assign(Nombre=v["Nombre"].map(rotulo), Tipo=v["Tipo"].map(nv.tipo))
+    orden = ["Nombre", "Horas", "Principal", "Paradas"] if MOVIL else ["Nombre", "Principal", "Paradas", "Horas"] if por == "equipo" else ["Nombre", "Paradas", "Horas", "Principal"]
+    v = v[[*orden, "Horas por parada", *(["Cuadrante"] if comparable else []),
+           *(["Tipo"] if por != "causa" else []), *(["Equipos"] if por != "equipo" else []), "Última parada"]].round({"Horas": 1, "Horas por parada": 1})
     st.dataframe(v, hide_index=True, width="stretch", height=min(36 * (len(v) + 1) + 2, 398), key=f"tabla_cuad_{por}",
                  on_select=partial(_desde_tabla_cuadrante, por), selection_mode="single-row", column_config={
-        "Nombre": st.column_config.TextColumn(opcion, **({"width": 165} if MOVIL else {})),
+        "Nombre": st.column_config.TextColumn(opcion, **({"width": 118} if MOVIL else {})),
         "Paradas": st.column_config.NumberColumn(format="%.0f"),
-        "Horas": st.column_config.NumberColumn("Horas de parada", format="localized"),
+        "Horas": st.column_config.NumberColumn("Horas" if MOVIL else "Horas de parada", format="localized"),
         "Horas por parada": st.column_config.NumberColumn(format="localized"),
         "Tipo": st.column_config.TextColumn("Tipo de falla más frecuente"),
-        "Principal": st.column_config.TextColumn("Equipo con más horas"),
+        "Principal": st.column_config.TextColumn("Código SAP" if por == "equipo" else "Equipo con más horas", width=(110 if MOVIL else 160) if por == "equipo" else 210 if MOVIL else 400),
         "Equipos": st.column_config.NumberColumn("Equipos con esta falla", format="%.0f"),
         "Última parada": st.column_config.DatetimeColumn(format="DD/MM/YYYY")})
     cero = int((t["Horas"] <= 0).sum())
     como_leer(
         "- **Paradas**: avisos de falla en el período. **Horas**: suma de lo que duraron.\n"
         + ("- **Causa**: la causa raíz escrita en el aviso de SAP, tal como se registró.\n" if por == "detalle_causa" else "")
-        + f"- **Cuadrantes**: las líneas punteadas son el promedio por {uno} de {referencia}: {nv.promedio(mp)} paradas y {nv.promedio(mh)} horas. "
+        + ("- **Equipo con más horas**: el que más tiempo detuvo la línea por esa causa y qué parte del total le corresponde. Los avisos hechos a nombre de toda la línea "
+           "cuentan en las paradas y las horas, pero no dicen qué equipo falló.\n" if por != "equipo" else
+           "- **Avisos a nombre de toda la línea**: no aparecen aquí porque no dicen qué equipo falló.\n")
+        + ("" if not comparable else f"- **Cuadrantes**: las líneas punteadas son el promedio por {uno} de {referencia}: {nv.promedio(mp)} paradas y {nv.promedio(mh)} horas. "
         f"Solo cuentan {articulo.lower()} que tienen al menos una parada en el período.\n"
         "- **Escala**: los ejes avanzan por multiplicación (1, 10, 100) para que se distingan tanto los valores pequeños como los grandes. "
-        "Los puntos con el mismo número de paradas se dibujan ligeramente separados; la cifra exacta aparece al tocar el punto y en la tabla."
-        + (f"\n- **Sin horas**: {cero} {uno if cero == 1 else varios} sin duración registrada aparece{'n' if cero != 1 else ''} en la parte baja del gráfico." if cero else ""))
+        "Los puntos con el mismo número de paradas se dibujan ligeramente separados; la cifra exacta aparece al tocar el punto y en la tabla.")
+        + (f"\n- **Sin horas**: {cero} {uno if cero == 1 else varios} sin duración registrada figura{'n' if cero != 1 else ''} con 0 horas." if cero else ""))
 
 
 @st.dialog("Detalle de las paradas", width="large")
@@ -1354,8 +1444,9 @@ def ficha_causa(por: str, valor: str) -> None:
     t, mp, mh = mf.cuadrantes(u, CORTE, por, 365 if doce else None, ref_causas)
     f, uno = t.iloc[0], VISTAS_CUAD[por][1][0]
     st.markdown(f"<div class='sec' style='margin-top:0'><div class='sec-t'>{html.escape(nv.tipo(valor))}</div>"
-                f"<div class='sec-s'>{proceso} · {'últimos 12 meses' if doce else 'todo el historial'} · Cuadrante: {f['Cuadrante'].lower()} "
-                f"(promedio por {uno}: {nv.promedio(mp)} paradas y {nv.promedio(mh)} h)</div></div>", unsafe_allow_html=True)
+                f"<div class='sec-s'>{proceso} · {'últimos 12 meses' if doce else 'todo el historial'} "
+                + (f" · Cuadrante: {f['Cuadrante'].lower()} (promedio por {uno}: {nv.promedio(mp)} paradas y {nv.promedio(mh)} h)" if f["Cuadrante"] != mf.SIN_COMPARACION else "")
+                + "</div></div>", unsafe_allow_html=True)
     with st.container(key="kpis_ficha"):
         c = st.columns(4)
     c[0].metric("Paradas", num(f["Paradas"]), border=True)
@@ -1376,13 +1467,13 @@ def ficha_causa(por: str, valor: str) -> None:
     lista = lista.assign(equipo=lista["equipo"].map(nv.legible), sintoma=lista["sintoma"].map(nv.tipo), **{otra: lista[otra].map(nv.tipo)})
     st.dataframe(lista, hide_index=True, width="stretch", height=min(36 * (len(lista) + 1) + 2, 330), column_config={
         "inicio": st.column_config.DatetimeColumn("Fecha", format="DD/MM/YYYY HH:mm"),
-        "duracion_h": st.column_config.NumberColumn("Horas", format="%.1f"), "equipo": "Equipo", "descripcion": "Qué se reportó", "sintoma": "Síntoma",
+        "duracion_h": st.column_config.NumberColumn("Horas", format="localized"), "equipo": "Equipo", "descripcion": "Qué se reportó", "sintoma": "Síntoma",
         otra: "Causa" if por == "causa" else "Tipo de falla"})
 
 
 # ── Pestañas (solo se calcula y dibuja la que está abierta) ────────────────
 
-alcance = abs(hash((proceso, tuple(causas), tuple(equipos), horizonte, str(desde), base_ritmo))) % 10**8
+alcance = abs(hash((HUELLA[:16], proceso, tuple(causas), tuple(equipos), horizonte, str(desde), base_ritmo))) % 10**8
 
 # Los valores escritos en una pestaña se conservan aunque esa pestaña no esté abierta.
 PERSISTENTES = ("meta_mes_", "presupuesto_", "meta_total_", "plan_", "umbral_", "mes_exp_", "secciones_pdf",
@@ -1402,7 +1493,7 @@ K_HORAS = inicial(f"presupuesto_{alcance}", int(np.round(np.percentile(tot_h, 50
 K_TOTAL = inicial(f"meta_total_{alcance}", int(np.round(np.percentile(tot_f, 50))))
 meta_mes, presupuesto, meta_total = (int(st.session_state[c]) for c in (K_MES, K_HORAS, K_TOTAL))
 
-top = rq.sort_values("Horas parada", ascending=False)
+top = mf.con_equipo(rq).sort_values("Horas parada", ascending=False)
 acum = top["Horas parada"].cumsum() / max(top["Horas parada"].sum(), 1e-9)
 n80 = int((acum < 0.8).sum() + 1)
 base_lineas = datos[datos["inicio"] >= pd.Timestamp(desde)]
@@ -1412,7 +1503,7 @@ def contexto_informe(autor: str = "", notas: str = "") -> dict:
     """Todo lo que necesitan los informes (PDF y PowerPoint) para la selección actual."""
     comp = comparar(base_lineas, CORTE, cfg, INICIOS, LO, HI)
     try:
-        vc = validar(unidad, CORTE, cfg, inicio_obs)
+        vc = validar(unidad, CORTE, cfg, inicio_obs, INICIOS)
     except ValueError:
         vc = None
     cambios = mf.cambios_equipos(unidad, CORTE, inicio_obs=inicio_obs)
@@ -1427,7 +1518,7 @@ def contexto_informe(autor: str = "", notas: str = "") -> dict:
         lectura_horas=nv.lectura_trayectorias(sim.meses, sim.horas, an.mensual.rename(columns={"horas": "h"}),
                                               LO, HI, confianza, "h", n_sim, 120, an.mes_en_curso, resumida=True),
         lectura_equipos=nv.lectura_equipos(rq, ventana, n80, u12["fallas"] / u12["dias"]) + "\n\n" + nv.lectura_cambios(cambios),
-        lectura_causas=nv.lectura_causas(unidad),
+        lectura_causas=nv.lectura_causas(unidad, unidad, f"el historial desde {nv.mes(an.desde)}"),
         lectura_metas=nv.lectura_escenarios(sim.fallas, meta_mes, tot_h, presupuesto, tot_f, meta_total, horizonte),
         lectura_validacion=nv.lectura_validacion(vc) if vc is not None else None,
         lectura_comparativo=nv.lectura_comparativo(comp),
@@ -1444,7 +1535,7 @@ t_pron, t_prior, t_prob, t_crit, t_equipos, t_causas, t_avisos, t_metas, t_linea
 # 1. Pronóstico
 if t_pron.open:
     with t_pron:
-        ver = st.segmented_control("Ver en", ["fallas", "horas"], key=inicial("ver_pron", "fallas"), label_visibility="collapsed",
+        ver = st.segmented_control("Ver en", ["fallas", "horas"], key=inicial("ver_pron", "fallas"), **UNO, label_visibility="collapsed",
                                    format_func={"fallas": "Número de fallas", "horas": "Horas de parada"}.get) or "fallas"
         en_h = ver == "horas"
         matriz, unid = (sim.horas, "h") if en_h else (sim.fallas, "fallas")
@@ -1465,7 +1556,9 @@ if t_pron.open:
                                      format_func=lambda i: nv.mes(sim.meses[i]).capitalize())
             col_mes = sim.fallas[:, mes_i].astype(int)
             tope = max(int(np.percentile(sim.fallas, 99.8)), 1)          # mismo eje para todos los meses
-            umbral = x1.slider("Número de fallas", 0, tope, key=inicial(f"umbral_{alcance}", int(np.median(sim.fallas))))
+            k_umbral = inicial(f"umbral_{alcance}", int(np.median(sim.fallas)))
+            st.session_state[k_umbral] = min(st.session_state[k_umbral], tope)      # el tope baja si cambian los ajustes
+            umbral = x1.slider("Número de fallas", 0, tope, key=k_umbral)
             p_mas = (col_mes > umbral).mean()
             cuentas = np.bincount(np.minimum(col_mes, tope), minlength=tope + 1)
             prob_k = cuentas / cuentas.sum()
@@ -1532,7 +1625,7 @@ def matriz_prioridad(t: pd.DataFrame, dias: int) -> go.Figure:
     nombres = [_nombre_zona(p, z) for p, z in zip(t["Proceso"], t["Zona"])]
     nombres = [x if len(x) <= (18 if MOVIL else 34) else x[:16 if MOVIL else 32] + "…" for x in nombres]
     lado = {"derecha": "middle right", "izquierda": "middle left", "arriba": "top center", "abajo": "bottom center"}
-    for i, l_, _ in _rotulos(px_, py_, nombres, 5 if MOVIL else 7, 9.5 if MOVIL else 11.5, ancho_px, alto_px, 5 if MOVIL else 12, t.index[t["Nivel"] <= 2].to_numpy(), -9, -9):
+    for i, l_, *_ in _rotulos(px_, py_, nombres, 5 if MOVIL else 7, 9.5 if MOVIL else 11.5, ancho_px, alto_px, 5 if MOVIL else 12, t.index[t["Nivel"] <= 2].to_numpy(), -9, -9):
         fig.add_scatter(x=[100 * t.at[i, "Prob. falla"]], y=[t.at[i, "Horas por falla"]], mode="markers+text", marker=dict(size=10 if MOVIL else 15, color="rgba(0,0,0,0)"), text=[nombres[i]], textposition=lado[l_], showlegend=False,
                         textfont=dict(color=NAVY, size=9.5 if MOVIL else 11.5), hoverinfo="skip", cliponaxis=False)
     marcas = [v for v in (.5, 1, 2, 3, 5, 8, 12, 20, 40) if y0 <= v <= y1]
@@ -1547,13 +1640,13 @@ def matriz_prioridad(t: pd.DataFrame, dias: int) -> go.Figure:
 
 def tabla_plan(t: pd.DataFrame, dias: int) -> pd.DataFrame:
     """Una fila por zona, con lo necesario para programar el trabajo."""
-    hoy = max(CORTE, pd.Timestamp.now()).normalize()
+    minimo = pd.Timestamp.now().normalize() + pd.Timedelta(days=7)
     filas = []
     for _, f in t.iterrows():
         e = mf.evidencia_zona(unidad, CORTE, f["Proceso"], f["Zona"])
         plazo = int(np.clip(mf.dias_hasta(f["Fallas esperadas"] / dias), 7, dias))
         filas.append({
-            "Nivel": f["Nivel"], "Línea": f["Proceso"], "Zona": nv.tipo(f["Zona"]), "Revisar antes de": hoy + pd.Timedelta(days=plazo),
+            "Nivel": f["Nivel"], "Línea": f["Proceso"], "Zona": nv.tipo(f["Zona"]), "Revisar antes de": max(CORTE.normalize() + pd.Timedelta(days=plazo), minimo),
             "Prob. de fallar": 100 * f["Prob. falla"], "Horas esperadas": f["Horas esperadas"], "Horas por falla": f["Horas por falla"],
             "Equipos por revisar": "; ".join(nv.equipo(x) for x in e["equipos"].index[:2]) or "Sin código en los avisos",
             "Tipos de falla más frecuentes": ", ".join(f"{nv.tipo(k).lower()} {pct(v)}" for k, v in e["tipos"].head(2).items()).capitalize(),
@@ -1582,6 +1675,7 @@ def excel_plan(plan: pd.DataFrame, dias: int) -> bytes:
                     c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor=NAVY[1:])
                 elif col in formatos:
                     c.number_format = formatos[col]
+        sin_formulas(w.book)
         w.book.properties.title = f"Plan de mantenimiento a {dias} días: {nombre}"
     return buf.getvalue()
 
@@ -1589,7 +1683,7 @@ def excel_plan(plan: pd.DataFrame, dias: int) -> bytes:
 if t_prior.open:
     with t_prior:
         o1, _ = st.columns([1, 2])
-        dias_p = o1.segmented_control("Ventana", [30, 90], key=inicial("pri_dias", 90), label_visibility="collapsed", format_func=lambda d: f"Próximos {d} días") or 90
+        dias_p = o1.segmented_control("Ventana", [30, 90], key=inicial("pri_dias", 90), **UNO, label_visibility="collapsed", format_func=lambda d: f"Próximos {d} días") or 90
         criticos_sq = frozenset(rq.loc[(rq["S"] == "Alto") | (rq["Q"] == "Alto"), ["Proceso", "Equipo"]].itertuples(index=False, name=None))
         tz, val_p, sin_zona = priorizar(unidad, CORTE, dias_p, INICIOS, criticos_sq, not equipos)
         if tz.empty:
@@ -1620,9 +1714,9 @@ if t_prior.open:
                          on_select=_desde_tabla_pri, selection_mode="single-row", column_config={
                 "Nivel": st.column_config.NumberColumn(width="small"), "Revisar antes de": st.column_config.DatetimeColumn(format="DD/MM/YYYY"),
                 "Prob. de fallar": st.column_config.ProgressColumn(f"Prob. en {dias_p} días", format="%.0f %%", min_value=0, max_value=100),
-                "Horas esperadas": st.column_config.NumberColumn(format="%.1f"), "Horas por falla": st.column_config.NumberColumn(format="%.1f")})
+                "Horas esperadas": st.column_config.NumberColumn(format="localized"), "Horas por falla": st.column_config.NumberColumn(format="localized")})
             b1, b2, _ = st.columns([1, 1, 1.2])
-            firma_p = (proceso, tuple(causas), tuple(equipos), dias_p, str(CORTE), costos_abc is not None)
+            firma_p = (HUELLA, proceso, tuple(causas), tuple(equipos), dias_p, str(desde))
             listo_p = st.session_state.get("excel_plan")
             if listo_p and listo_p[0] == firma_p:
                 b1.download_button("Descargar el plan en Excel", listo_p[1], key="baja_plan", width="stretch", on_click="ignore", icon=":material/download:",
@@ -1658,7 +1752,7 @@ if t_prior.open:
             st.markdown("**Últimos avisos de la zona**")
             st.dataframe(pd.DataFrame({"Fecha": ult_z["inicio"], "Horas": ult_z["duracion_h"], "Qué se reportó": ult_z["descripcion"], "Equipo": ult_z["equipo"].map(nv.legible),
                                        "Tipo de falla": ult_z["causa"].map(nv.tipo), "Causa raíz": ult_z["detalle_causa"].map(nv.tipo)}), hide_index=True, width="stretch",
-                         column_config={"Fecha": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm"), "Horas": st.column_config.NumberColumn(format="%.1f")})
+                         column_config={"Fecha": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm"), "Horas": st.column_config.NumberColumn(format="localized")})
 
             if len(val_p):
                 fig = go.Figure()
@@ -1676,7 +1770,7 @@ if t_prior.open:
                     f"- **Consecuencia**: horas que detiene cada falla, con los umbrales de la matriz ABC. Media desde {num(mf.BANDAS_HORAS[0], 1)} h, alta desde {num(mf.BANDAS_HORAS[1], 1)} h; también es alta si el equipo "
                     "principal de la zona tiene seguridad o calidad alta en la matriz.\n"
                     "- **Nivel 1**: una alta y la otra al menos media. **Nivel 2**: ambas medias, o una alta y la otra baja. **Nivel 3**: las demás. Dentro de cada nivel se ordena por horas esperadas.\n"
-                    f"- **Revisar antes de**: día en que la probabilidad acumulada de fallar llega a {pct(mf.BANDAS_PROB[0])}, contado desde hoy, con un mínimo de 7 días.\n"
+                    f"- **Revisar antes de**: día en que la probabilidad acumulada de fallar llega a {pct(mf.BANDAS_PROB[0])}, contado desde el último aviso ({CORTE:%d/%m/%Y}). Nunca es antes de 7 días a partir de hoy.\n"
                     "- **Qué incluir**: sale de patrones en los avisos. El alcance del trabajo lo define quien conoce el equipo.\n"
                     "- **Límite**: el modelo aprende del historial de avisos, así que dice dónde es más probable una falla, no el día exacto. Para anticipar una falla concreta hacen falta mediciones de condición, "
                     "como vibración, temperatura o corriente.")
@@ -1706,6 +1800,7 @@ def mapa_probables(t: pd.DataFrame, dias: int, elegida: tuple) -> go.Figure:
                       yaxis=dict(range=[-.5, len(zonas) - .5], tickvals=list(range(len(zonas))), ticktext=[_corto(_nombre_zona(*z), 17 if MOVIL else 34) for z in zonas]))
     fig = estilo(fig, 150 + (36 if MOVIL else 38) * len(zonas), f"Probabilidad de cada falla en los próximos {dias} días",
                  "Zonas con más fallas esperadas. Casilla vacía: nunca se ha registrado ese tipo de falla en la zona")
+    fig.update_layout(height=fig.layout.height + 16, margin_t=fig.layout.margin.t + 16)
     fig.update_xaxes(showgrid=False, showline=False); fig.update_yaxes(showgrid=False, showline=False)
     return fig
 
@@ -1732,7 +1827,7 @@ def _desde_tabla_prob() -> None:
 if t_prob.open:
     with t_prob:
         o1, _ = st.columns([1.5, 1])
-        dias_b = o1.segmented_control("Plazo", mf.PLAZOS, key=inicial("prob_dias", 30), label_visibility="collapsed", format_func=lambda d: f"{d} días") or 30
+        dias_b = o1.segmented_control("Plazo", mf.PLAZOS, key=inicial("prob_dias", 30), **UNO, label_visibility="collapsed", format_func=lambda d: f"{d} días") or 30
         tp, val_d, sin_zona_d = probables(unidad, CORTE, dias_b, INICIOS, not equipos)
         if tp.empty:
             st.info("Los avisos de esta selección no indican una zona: están a nombre de toda la línea.")
@@ -1758,7 +1853,7 @@ if t_prob.open:
             st.session_state["_prob_tabla"] = claves_p[:len(lista)]
             st.dataframe(tabla_p, hide_index=True, width="stretch", height=min(36 * (len(tabla_p) + 1) + 2, 440), key="tabla_prob", on_select=_desde_tabla_prob, selection_mode="single-row",
                          column_config={**{f"{d} días": st.column_config.ProgressColumn(format="%.0f %%", min_value=0, max_value=100, width=88) for d in mf.PLAZOS},
-                                        "Horas típicas": st.column_config.NumberColumn(format="%.1f")})
+                                        "Horas típicas": st.column_config.NumberColumn(format="localized")})
 
             seccion("Detalle de la falla")
             sel_p = st.selectbox("Falla", claves_p, key="prob_sel", label_visibility="collapsed", format_func=lambda k: f"{nv.tipo(k[2])} en {_nombre_zona(k[0], k[1])}")
@@ -1781,7 +1876,7 @@ if t_prob.open:
                     grafico(fig, lugar)
             av = dp["avisos"].head(10)
             st.dataframe(pd.DataFrame({"Fecha": av["inicio"], "Horas": av["duracion_h"], "Qué se reportó": av["descripcion"], "Equipo": av["equipo"].map(nv.legible), "Causa": av["detalle_causa"].map(nv.tipo)}),
-                         hide_index=True, width="stretch", column_config={"Fecha": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm"), "Horas": st.column_config.NumberColumn(format="%.1f")})
+                         hide_index=True, width="stretch", column_config={"Fecha": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm"), "Horas": st.column_config.NumberColumn(format="localized")})
 
             if val_d:
                 seccion("Hasta dónde llega el detalle", f"El mismo cálculo hecho en {num(val_d['fechas'])} fechas de los últimos dos años, comparado con lo que pasó en los {dias_b} días siguientes")
@@ -1869,7 +1964,7 @@ if t_crit.open:
     with t_crit:
         doce = unidad[(CORTE - unidad["inicio"]) <= pd.Timedelta(days=365)]
         doce = doce.assign(h=doce["duracion_h"].clip(lower=0)).groupby(["Proceso", "equipo"])["h"].agg(["size", "sum"])
-        ta = rq[["Proceso", "Equipo", "Clase", "Origen", "Horas esperadas"]].merge(
+        ta = mf.con_equipo(rq)[["Proceso", "Equipo", "Clase", "Origen", "Horas esperadas"]].merge(
             doce.rename(columns={"size": "Fallas", "sum": "Horas"}).reset_index(names=["Proceso", "Equipo"]), on=["Proceso", "Equipo"], how="left").fillna({"Fallas": 0, "Horas": 0})
         conclusion("info", nv.lectura_abc(ta, "la planta" if proceso == PLANTA else proceso if not (causas or equipos) else f"la selección de {proceso}"))
         tarjetas = ""
@@ -1880,8 +1975,8 @@ if t_crit.open:
                          f"<div class='d'>{num(g['Fallas'].sum())} fallas · {num(g['Horas'].sum(), 1)} h en 12 meses</div>"
                          f"<div class='d'>{num(g['Horas esperadas'].sum(), 1)} h esperadas en {ventana} días</div></div>")
         st.markdown(f"<div class='cuad tres'>{tarjetas}</div>", unsafe_allow_html=True)
-        tm = rq.drop(columns=["Clase", "Regla", "Origen", *CRITERIOS]).merge(clases_abc(datos, CORTE, costos_abc).drop(columns=["codigo", "Ubicacion_tecnica"], errors="ignore"), on=["Proceso", "Equipo"])
-        eje_c = st.segmented_control("Comparar la frecuencia con", ["D", "M", "Q", "S", "W"], key=inicial("crit_eje", "D"), format_func=CRITERIOS.get,
+        tm = mf.con_equipo(rq).drop(columns=["Clase", "Regla", "Origen", *CRITERIOS]).merge(clases_abc(datos, CORTE, costos_abc).drop(columns=["codigo", "Ubicacion_tecnica"], errors="ignore"), on=["Proceso", "Equipo"])
+        eje_c = st.segmented_control("Comparar la frecuencia con", ["D", "M", "Q", "S", "W"], key=inicial("crit_eje", "D"), **UNO, format_func=CRITERIOS.get,
                                      on_change=lambda: st.session_state.update(crit_celda=None)) or "D"
         celda = st.session_state.get("crit_celda")
         grafico(matriz_criticidad(tm, eje_c, celda), key="matriz_crit", on_select=_desde_criticidad, selection_mode="points")
@@ -1938,20 +2033,27 @@ if t_equipos.open:
     with t_equipos:
         conclusion("info", nv.lectura_equipos(rq, ventana, n80, u12["fallas"] / u12["dias"]))
         n_top, largo = (8, 22) if MOVIL else (12, 40)
-        cuenta_n = pd.Series([nv.equipo(e) for e in rq["Equipo"]]).value_counts()
+        cuenta_n = pd.Series([nv.equipo(e) for e in rq["Equipo"].unique()]).value_counts()
+        en_lineas = rq.groupby("Equipo")["Proceso"].nunique()
+
+        def con_linea(e: str, p: str) -> str:
+            """El mismo nombre en dos líneas son dos filas distintas."""
+            return f"{recorta(e)} · {p}" if en_lineas.get(e, 1) > 1 else recorta(e)
 
         def recorta(e: str) -> str:
-            t = nv.equipo(e) if cuenta_n.get(nv.equipo(e), 1) == 1 else e        # el código solo si hace falta distinguir
-            return t if len(t) <= largo else t[:largo - 2] + "…"
-        opciones_eq = top["Equipo"].tolist()
+            t, c = nv.equipo(e), _codigo_equipo(e)
+            if cuenta_n.get(t, 1) > 1 and 0 < len(c) <= 10:                      # el código solo si hace falta distinguir
+                return f"{_corto(t, largo - len(c) - 1)} {c}"
+            return _corto(t, largo)
+        opciones_eq = list(dict.fromkeys(top["Equipo"]))
         if st.session_state.get("ficha_eq") not in opciones_eq:
             st.session_state["ficha_eq"] = None
 
         g1, g2 = st.columns(2)
-        sel = rq.nlargest(n_top, "Horas esperadas").iloc[::-1]
+        sel = mf.con_equipo(rq).nlargest(n_top, "Horas esperadas").iloc[::-1]
         st.session_state["_pareto_eq"] = sel["Equipo"].tolist()
         fig = go.Figure(go.Bar(
-            y=[recorta(e) for e in sel["Equipo"]], x=sel["Horas esperadas"], orientation="h",
+            y=[con_linea(e, p) for e, p in zip(sel["Equipo"], sel["Proceso"])], x=sel["Horas esperadas"], orientation="h",
             marker_color=[AZUL if k >= len(sel) - 3 else AZUL_CLARO for k in range(len(sel))], textfont=dict(color=NAVY, size=12),
             marker_cornerradius=4, text=[f"{num(v, 1)} h" for v in sel["Horas esperadas"]], textposition="outside",
             cliponaxis=False, customdata=np.stack([sel["Equipo"], sel["Prob. falla"], sel["Fallas esperadas"], sel["Fallas 12 m"]], axis=-1),
@@ -1968,7 +2070,7 @@ if t_equipos.open:
         if len(ce):
             orden_s = ce["Señal"].map({"Clara": 0, "Por confirmar": 1, "Variación normal": 2})
             cam = ce.assign(o=orden_s, m=ce["Cambio"].abs()).sort_values(["o", "m"], ascending=[True, False]).head(n_top).iloc[::-1]
-            nom = [recorta(e) for e in cam["Equipo"]]
+            nom = [con_linea(e, p) for e, p in zip(cam["Equipo"], cam["Proceso"])]
             grupo_c = np.where(cam["Señal"] == "Variación normal", "Variación normal", np.where(cam["Cambio"] > 0, "Subió", "Bajó"))
             tinte = {"Subió": MAS, "Bajó": MENOS, "Variación normal": GRIS}
             fig = go.Figure()
@@ -1992,7 +2094,7 @@ if t_equipos.open:
             fig.update_yaxes(categoryorder="array", categoryarray=nom)
             fig = barras_h(estilo(fig, 500, "Fallas por equipo: último año frente al anterior",
                                   "En color, los cambios que superan la variación normal o están por confirmar", medio=True))
-            fig.update_xaxes(range=[-.09 * tope_c, tope_c * 1.09])
+            fig.update_xaxes(range=[-.09 * tope_c, tope_c * (1.2 if MOVIL else 1.09)])
             grafico(fig, g2)
         else:
             g2.info("No hay avisos suficientes para comparar un año con otro.")
@@ -2022,13 +2124,18 @@ if t_equipos.open:
                              format_func=lambda c: f"Clase {c}", label_visibility="collapsed")
         vista = rq[rq["Equipo"].str.contains(filtro, case=False, regex=False)] if filtro else rq
         vista = vista[vista["Clase"] == ver_clase] if ver_clase else vista
-        vista = vista[["Equipo", "Clase", "Prob. falla", "Fallas esperadas", "Horas esperadas", "Fallas 12 m", "Fallas", "Días sin falla",
+        propio = vista["Equipo"] != mf.SIN_EQUIPO                                # los avisos de toda la línea van al final y sin clase
+        vista = pd.concat([vista[propio], vista[~propio].assign(Clase=None)])
+        vista = vista[["Equipo", *(["Proceso"] if proceso == PLANTA else []), "Clase", "Prob. falla", "Fallas esperadas", "Horas esperadas", "Fallas 12 m", "Fallas", "Días sin falla",
                        "MTTR (h)", "Horas parada", "Causa principal", "Última falla"]].reset_index(drop=True)
         st.session_state["_lista_eq"] = vista["Equipo"].tolist()
-        st.dataframe(vista.assign(**{"Prob. falla": vista["Prob. falla"] * 100}).round(2), hide_index=True, width="stretch", height=400, key="tabla_eq", on_select=_desde_tabla,
+        vista = vista.assign(Equipo=vista["Equipo"].map(nv.legible), **{"Causa principal": vista["Causa principal"].map(nv.tipo)})
+        st.dataframe(vista.assign(**{"Prob. falla": vista["Prob. falla"] * 100}).round({c: 2 for c in vista.select_dtypes("number")}), hide_index=True, width="stretch", height=400, key="tabla_eq", on_select=_desde_tabla,
                      selection_mode="single-row", column_config={
             "Prob. falla": st.column_config.ProgressColumn(f"Prob. de fallar en {ventana} d", format="%.0f %%",
                                                            min_value=0, max_value=100),
+            "Equipo": st.column_config.TextColumn(width=170 if MOVIL else 330), "Proceso": st.column_config.TextColumn("Línea"),
+            "Causa principal": st.column_config.TextColumn("Tipo de falla principal"),
             "Fallas esperadas": st.column_config.NumberColumn(f"Fallas esperadas en {ventana} d", format="localized",
                                                               help="Número medio de fallas en la ventana; puede ser mayor que 1."),
             "Horas esperadas": st.column_config.NumberColumn("Horas esperadas", format="localized",
@@ -2044,8 +2151,8 @@ if t_equipos.open:
         como_leer(
             "- **Fallas esperadas**: ritmo de fallas del equipo por los días de la ventana. Los avisos "
             "recientes pesan más: uno de hace 6 meses pesa la mitad que uno de hoy.\n"
-            "- **Horas esperadas**: fallas esperadas × horas por falla. En equipos con pocas fallas, las horas por falla se "
-            "acercan a la media de la línea, para que una sola parada larga no domine el orden.\n"
+            "- **Horas esperadas**: fallas esperadas × horas por falla. También aquí lo reciente pesa más: una parada de hace un año pesa la mitad. En "
+            "equipos con pocas fallas, las horas por falla se acercan a la media de la línea, para que una sola parada larga no domine el orden.\n"
             "- **Cambios**: se comparan los días con falla de los dos últimos años. «Supera la variación normal» significa que sería raro "
             "ver esa diferencia por azar, aun revisando muchos equipos a la vez. No indica la causa.")
         if st.session_state.pop("_abrir_ficha", False) and st.session_state.get("ficha_eq"):
@@ -2054,17 +2161,19 @@ if t_equipos.open:
 # 6. Causas
 if t_causas.open:
     with t_causas:
-        conclusion("info", nv.lectura_causas(unidad))
+        arriba = st.container()
         op1, op2, _ = st.columns([1, 1, 1.4])
-        metrica = op1.segmented_control("Medir por", ["fallas", "horas"], key=inicial("medir", "fallas"), label_visibility="collapsed",
+        metrica = op1.segmented_control("Medir por", ["fallas", "horas"], key=inicial("medir", "fallas"), **UNO, label_visibility="collapsed",
                                        format_func={"fallas": "Número de fallas", "horas": "Horas de parada"}.get) or "fallas"
         suf = " h" if metrica == "horas" else ""
         medir = lambda d, por: (d.groupby(por)["duracion_h"].sum() if metrica == "horas" else d.groupby(por).size())
-        per = op2.segmented_control("Período", ["todo", "12m"], key=inicial("per_causas", "todo"), label_visibility="collapsed",
-                                   format_func={"todo": "Todo el historial", "12m": "Últimos 12 meses"}.get) or "todo"
+        per = op2.segmented_control("Período", ["12m", "todo"], key=inicial("per_causas", "12m"), **UNO, label_visibility="collapsed",
+                                   format_func={"todo": "Todo el historial", "12m": "Últimos 12 meses"}.get) or "12m"
         ed = (CORTE - unidad["inicio"]).dt.days
         base_c = unidad[ed < 365] if per == "12m" and (ed < 365).any() else unidad
         periodo_c = "los últimos 12 meses" if per == "12m" else f"el historial desde {nv.mes(an.desde)}"
+        with arriba:
+            conclusion("info", nv.lectura_causas(base_c, unidad, periodo_c))
         m1, m2 = st.columns([1.25, 1])
         grafico(mapa_causas(base_c, metrica, periodo_c.capitalize()), m1)
         grupos = medir(base_c, "causa").sort_values(ascending=False).index.tolist()
@@ -2128,7 +2237,7 @@ if t_causas.open:
 if t_avisos.open:
     with t_avisos:
         a1, _ = st.columns([1, 2])
-        per_a = a1.segmented_control("Período", ["12m", "todo"], key=inicial("per_avisos", "12m"), label_visibility="collapsed",
+        per_a = a1.segmented_control("Período", ["12m", "todo"], key=inicial("per_avisos", "12m"), **UNO, label_visibility="collapsed",
                                      format_func={"todo": "Todo el historial", "12m": "Últimos 12 meses"}.get) or "12m"
         av = unidad[(CORTE - unidad["inicio"]) <= pd.Timedelta(days=365)] if per_a == "12m" else unidad
         if av.empty:
@@ -2191,7 +2300,7 @@ if t_avisos.open:
             if proceso == PLANTA:
                 ver.insert(1, "Línea", lista["Proceso"])
             st.dataframe(ver, hide_index=True, width="stretch", height=min(36 * (n_l + 1) + 2, 420), column_config={
-                "Fecha": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm"), "Horas": st.column_config.NumberColumn(format="%.1f")})
+                "Fecha": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm"), "Horas": st.column_config.NumberColumn(format="localized")})
 
         casos_r = mf.revision_avisos(unidad)
         if casos_r:
@@ -2206,8 +2315,8 @@ if t_avisos.open:
             else:
                 vista_r = vista_r.drop(columns="Filas")
             st.dataframe(vista_r, hide_index=True, width="stretch", height=min(36 * (len(r_) + 1) + 2, 340), column_config={
-                "Inicio": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm"), "Duración en SAP (h)": st.column_config.NumberColumn(format="%.1f"),
-                "Entre inicio y fin (h)": st.column_config.NumberColumn(format="%.1f")})
+                "Inicio": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm"), "Duración en SAP (h)": st.column_config.NumberColumn(format="localized"),
+                "Entre inicio y fin (h)": st.column_config.NumberColumn(format="localized")})
 
 # 8. Metas y plan
 if t_metas.open:
@@ -2259,7 +2368,7 @@ if t_metas.open:
 
         seccion("Simular un plan", "Elija qué va a atacar, cuánto espera reducir y desde cuándo; el efecto se calcula sobre los mismos escenarios")
         p1, p2 = st.columns([1.15, 1], gap="large")
-        foco = p1.segmented_control("Qué va a atacar", ["equipos", "causas", "todo"], key=inicial("plan_foco", "equipos"),
+        foco = p1.segmented_control("Qué va a atacar", ["equipos", "causas", "todo"], key=inicial("plan_foco", "equipos"), **UNO,
                                     format_func={"equipos": "Equipos", "causas": "Tipos de falla",
                                                  "todo": "Toda la selección"}.get) or "equipos"
         rec = unidad[unidad["inicio"] >= CORTE - pd.DateOffset(months=24)]
@@ -2299,7 +2408,7 @@ if t_metas.open:
             q = st.columns(5 if costo else 4)
         q[0].metric("Fallas evitadas", num(evit_f), f"{num(tot_f.mean())} → {num(tot_fp.mean())}", **neutro)
         q[1].metric("Horas recuperadas", f"{num(evit_h)} h", f"{num(tot_h.mean())} → {num(tot_hp.mean())} h", **neutro)
-        q[2].metric("Disponibilidad por fallas", pct(d1, 2), f"sin plan: {pct(d0, 2)}", **neutro)
+        q[2].metric("Disponibilidad pronosticada", pct(d1, 2), f"sin plan: {pct(d0, 2)}", **neutro)
         q[3].metric("Superar el presupuesto de horas", pct((tot_hp > presupuesto).mean()), f"sin plan: {pct(pu)}", **neutro)
         if costo:
             q[4].metric("Ahorro esperado", num(evit_h * costo), "horas recuperadas × costo", **neutro)
@@ -2348,7 +2457,7 @@ if t_lineas.open:
             conclusion("info", nv.lectura_comparativo(comp))
         n_col = 2 if MOVIL else 3
         n_fil = int(np.ceil(len(comp) / n_col))
-        fig = make_subplots(rows=n_fil, cols=n_col, subplot_titles=[" "] * len(comp), shared_yaxes=True,
+        fig = make_subplots(rows=n_fil, cols=n_col, subplot_titles=[" "] * len(comp), shared_yaxes="all",
                             vertical_spacing=.14, horizontal_spacing=.04)
         for i, p in enumerate(comp["Proceso"]):
             m12 = mf.movil_12m(mf.serie_mensual(base_lineas[base_lineas["Proceso"] == p], CORTE))
@@ -2463,10 +2572,10 @@ if t_val.open:
         st.markdown("El pronóstico se repite como si se hubiera hecho en fechas pasadas, viendo solo los datos que existían entonces, "
                     "y se compara con lo que ocurrió después. También se compara con la alternativa más sencilla: suponer que "
                     "se repite el año anterior.")
-        medida = st.segmented_control("Medida", ["fallas", "horas"], key=inicial("ver_val", "fallas"), label_visibility="collapsed",
+        medida = st.segmented_control("Medida", ["fallas", "horas"], key=inicial("ver_val", "fallas"), **UNO, label_visibility="collapsed",
                                       format_func={"fallas": "Número de fallas", "horas": "Horas de parada"}.get) or "fallas"
         try:
-            vc = validar(unidad, CORTE, cfg, inicio_obs)
+            vc = validar(unidad, CORTE, cfg, inicio_obs, INICIOS)
         except ValueError as e:
             st.warning(str(e))
         else:
@@ -2490,7 +2599,7 @@ if t_val.open:
                 if m_.any():
                     fig.add_scatter(x=np.array(etiq)[m_], y=vc[f"{medida}_real"][m_], mode="markers", name=nom_v,
                                     marker=dict(size=13, color=c_, line=dict(color=FONDO, width=2)), hovertemplate=f"Real: %{{y:,.0f}}{sv}<extra></extra>")
-            fig.update_layout(hovermode="x unified", xaxis_title="Fecha en que se habría hecho el pronóstico", yaxis=dict(rangemode="tozero", ticksuffix=sv))
+            fig.update_layout(hovermode="x unified", xaxis_title=None if MOVIL else "Fecha en que se habría hecho el pronóstico", yaxis=dict(rangemode="tozero", ticksuffix=sv))
             fig.update_xaxes(categoryorder="array", categoryarray=etiq)
             fig = estilo(fig, 450, f"{'Horas de parada' if sv else 'Fallas'} en los 12 meses siguientes a cada fecha",
                          "La barra es lo que se habría pronosticado y el punto, lo que ocurrió")
@@ -2499,7 +2608,7 @@ if t_val.open:
             st.caption("Las fechas están separadas 3 meses, así que los períodos se traslapan: las pruebas vecinas no son "
                        "independientes y el resultado es una referencia, no una garantía.")
             try:
-                bt = validar_mensual(unidad, CORTE, cfg, inicio_obs)
+                bt = validar_mensual(unidad, CORTE, cfg, inicio_obs, INICIOS)
             except ValueError:
                 bt = None
             if bt is not None:
@@ -2549,7 +2658,7 @@ if t_val.open:
                 } for a in an.ajustes]), hide_index=True, width="stretch", column_config={
                     "Tiempo medio entre fallas (días)": st.column_config.NumberColumn(format="%.2f"),
                     "AIC": st.column_config.NumberColumn(format="%.0f", help="Criterio de Akaike: menor es mejor."),
-                    "Diferencia con el mejor": st.column_config.NumberColumn(format="%.1f"),
+                    "Diferencia con el mejor": st.column_config.NumberColumn(format="localized"),
                     "Distancia KS": st.column_config.NumberColumn(format="%.3f", help="Máxima diferencia entre datos y modelo: menor es mejor."),
                 })
                 if an.weibull:
@@ -2572,7 +2681,7 @@ if t_inf.open:
         seccion("Presentación e informe", "Usan la línea, los filtros y los ajustes seleccionados")
         i1, i2 = st.columns([1.2, 1])
         with i1:
-            formato = st.segmented_control("Formato", ["ppt", "pdf"], key=inicial("formato_inf", "ppt"),
+            formato = st.segmented_control("Formato", ["ppt", "pdf"], key=inicial("formato_inf", "ppt"), **UNO,
                                            format_func={"ppt": "PowerPoint", "pdf": "PDF"}.get) or "ppt"
             elegidas = st.pills("Temas que incluye", options=list(ip.SECCIONES), format_func=ip.SECCIONES.get,
                                 selection_mode="multi", wrap=True, key=inicial("secciones_pdf", list(ip.SECCIONES)))
@@ -2583,7 +2692,7 @@ if t_inf.open:
             autor = st.text_input("Elaborado por (opcional)", placeholder="Nombre y cargo", key="autor_pdf")
             notas = st.text_area("Notas del responsable (opcional)", height=96, key="notas_pdf",
                                  placeholder="Observaciones del área de mantenimiento sobre este período…")
-        firma = (formato, proceso, tuple(causas), tuple(equipos), str(desde), tuple(cfg.items()), confianza,
+        firma = (HUELLA, formato, proceso, tuple(causas), tuple(equipos), str(desde), tuple(cfg.items()), confianza,
                  meta_mes, presupuesto, meta_total, ventana, tuple(elegidas or []), autor, notas)
         es_ppt = formato == "ppt"
         if st.button("Generar presentación" if es_ppt else "Generar informe PDF", type="primary",
@@ -2661,13 +2770,14 @@ def reporte_excel() -> bytes:
         rq.to_excel(w, sheet_name="Riesgo_equipos", index=False)
         mf.cambios_equipos(unidad, CORTE, inicio_obs=inicio_obs).to_excel(w, sheet_name="Cambios_equipos", index=False)
         comp.to_excel(w, sheet_name="Comparativo_lineas", index=False)
+        sin_formulas(w.book)
         w.book.properties.title = f"{marca.PRODUCTO}: {nombre}"
     return buf.getvalue()
 
 
 def descarga(formato_arch: str, clave: str, generar, archivo: str, mime: str, icono: str) -> None:
     """Fila de «Exportar» en dos pasos: prepara el archivo y lo ofrece. Generarlo al vuelo con un solo clic no funciona en la versión web."""
-    firma = (proceso, tuple(causas), tuple(equipos), str(desde), tuple(cfg.items()), confianza, meta_mes, presupuesto, meta_total, ventana)
+    firma = (HUELLA, proceso, tuple(causas), tuple(equipos), str(desde), tuple(cfg.items()), confianza, meta_mes, presupuesto, meta_total, ventana)
     hueco, listo = st.empty(), st.session_state.get(clave)
     if not (listo and listo[0] == firma):
         if not hueco.button(f"{formato_arch} :gray[Preparar]", key=f"btn_{clave}", width="stretch", icon=icono):
